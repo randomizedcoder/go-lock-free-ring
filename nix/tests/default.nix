@@ -98,10 +98,14 @@ in
   };
 
   # Full data-generator suite including the rate tests (~30s; the slowest
-  # unit suite, so it caches on its own).
+  # unit suite, so it caches on its own). DATAGEN_SKIP_SMOOTHNESS: the
+  # interval-variance oracle needs a quiet machine, which this sandbox is
+  # not (the other checks build in parallel on the same runner); the
+  # aggregate-rate contract still runs. See the test's comment for the
+  # observed failure mode.
   test-datagen = mkGoTest {
     name = "datagen";
-    command = "go test -v -count=1 ./data-generator/";
+    command = "DATAGEN_SKIP_SMOOTHNESS=1 go test -v -count=1 ./data-generator/";
   };
 
   # End-to-end: builds bin/ring inside the sandbox (the executor shells out

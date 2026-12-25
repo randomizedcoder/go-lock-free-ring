@@ -23,6 +23,10 @@ func TestNewShardedRing(t *testing.T) {
 		{"invalid_shards_zero", 1024, 0, ErrNotPowerOfTwo},
 		{"invalid_capacity_zero", 0, 4, ErrInvalidSize},
 		{"invalid_capacity_less_than_shards", 2, 4, ErrInvalidSize},
+		// P3.1: 24 is divisible by 8 but not a power of 2 — the contract is
+		// stricter than P1.4's divisibility rule (subsumed, not replaced)
+		{"invalid_capacity_not_power_of_2", 24, 8, ErrNotPowerOfTwo},
+		{"invalid_capacity_not_power_of_2_undivisible", 1000, 8, ErrNotPowerOfTwo},
 	}
 
 	for _, tt := range tests {
@@ -204,7 +208,7 @@ func TestReadBatch(t *testing.T) {
 
 // TestConcurrentProducers tests multiple goroutines writing concurrently
 func TestConcurrentProducers(t *testing.T) {
-	ring, err := NewShardedRing(10000, 8)
+	ring, err := NewShardedRing(8192, 8)
 	if err != nil {
 		t.Fatalf("NewShardedRing failed: %v", err)
 	}
@@ -253,7 +257,7 @@ func TestConcurrentProducers(t *testing.T) {
 // TestConcurrentProducerConsumer tests concurrent producer and consumer
 func TestConcurrentProducerConsumer(t *testing.T) {
 	// Use a very large ring so it never fills up during the test
-	ring, err := NewShardedRing(1000000, 8)
+	ring, err := NewShardedRing(1048576, 8)
 	if err != nil {
 		t.Fatalf("NewShardedRing failed: %v", err)
 	}
@@ -402,7 +406,7 @@ func TestReadBatchInto(t *testing.T) {
 
 // TestShardDistribution tests that producers are distributed across shards correctly
 func TestShardDistribution(t *testing.T) {
-	ring, err := NewShardedRing(400, 4) // 100 per shard
+	ring, err := NewShardedRing(512, 4) // 128 per shard
 	if err != nil {
 		t.Fatalf("NewShardedRing failed: %v", err)
 	}
@@ -412,19 +416,19 @@ func TestShardDistribution(t *testing.T) {
 	// Producer 1 should go to shard 1
 	// Producer 5 should also go to shard 1 (5 & 3 = 1)
 
-	for i := 0; i < 50; i++ {
+	for i := 0; i < 64; i++ {
 		ring.Write(0, "p0")
 		ring.Write(4, "p4") // Same shard as 0
 	}
 
-	// Shard 0 should have 100 items (full)
+	// shard 0 should have 128 items (full)
 	if ring.Write(0, "overflow") {
-		t.Error("Shard 0 should be full")
+		t.Error("shard 0 should be full")
 	}
 
-	// Shard 1 should still be empty
+	// shard 1 should still be empty
 	if !ring.Write(1, "p1") {
-		t.Error("Shard 1 should have space")
+		t.Error("shard 1 should have space")
 	}
 }
 
@@ -548,7 +552,7 @@ func TestNilValues(t *testing.T) {
 // Implementation note: readStartShard uses a plain uint64 (not atomic) because
 // this is MPSC (single consumer). Benchmarks showed non-atomic is ~10-15% faster.
 func TestTryReadFairShardDistribution(t *testing.T) {
-	ring, err := NewShardedRing(400, 4) // 100 per shard
+	ring, err := NewShardedRing(512, 4) // 128 per shard
 	if err != nil {
 		t.Fatalf("NewShardedRing failed: %v", err)
 	}
@@ -585,7 +589,7 @@ func TestTryReadFairShardDistribution(t *testing.T) {
 	// Now test that rotation is happening - with old implementation all reads
 	// would start from shard 0, with new implementation each read starts from
 	// a different shard
-	ring2, _ := NewShardedRing(400, 4)
+	ring2, _ := NewShardedRing(512, 4)
 
 	// Track which shard gets read first for each TryRead call
 	// by filling shards one at a time and seeing which empties first
@@ -634,7 +638,7 @@ func TestTryReadFairShardDistribution(t *testing.T) {
 // Same rationale as TestTryReadFairShardDistribution - ReadBatchInto also uses
 // the rotating readStartShard counter to ensure fair shard access patterns.
 func TestReadBatchFairShardDistribution(t *testing.T) {
-	ring, err := NewShardedRing(400, 4) // 100 per shard
+	ring, err := NewShardedRing(512, 4) // 128 per shard
 	if err != nil {
 		t.Fatalf("NewShardedRing failed: %v", err)
 	}
@@ -682,7 +686,7 @@ func TestReadBatchFairShardDistribution(t *testing.T) {
 // evenly across all shards. Without rotation, shard 0 would dominate early reads.
 // Expected: ~25% of first 100 reads from each shard (4 shards).
 func TestRotatingReadStatisticalFairness(t *testing.T) {
-	ring, err := NewShardedRing(4000, 4) // 1000 per shard
+	ring, err := NewShardedRing(4096, 4) // 1024 per shard
 	if err != nil {
 		t.Fatalf("NewShardedRing failed: %v", err)
 	}
@@ -723,7 +727,7 @@ func TestRotatingReadStatisticalFairness(t *testing.T) {
 	for shardID := 0; shardID < 4; shardID++ {
 		count := first100Counts[shardID]
 		if count < 10 {
-			t.Errorf("Shard %d underrepresented in first 100 reads: only %d items (expected ~25)", shardID, count)
+			t.Errorf("shard %d underrepresented in first 100 reads: only %d items (expected ~25)", shardID, count)
 		}
 	}
 }

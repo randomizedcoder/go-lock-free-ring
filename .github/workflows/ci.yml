@@ -1,0 +1,140 @@
+# .github/workflows/ci.yml
+#
+# The Go job runs the toolchain-free gates (no Nix needed): vet, race
+# tests, both golangci configs, gosec. The v2 job runs the same gates for
+# the v2/ module (Ring[T] — a nested module with its own go.mod, so the
+# root job's `./...` does not compile it; see nix/tests/v2.nix). The Nix
+# job runs the full gate — `nix flake check -L` — the same 25 checks as
+# locally (hermetic builds, pinned go 1.27.5, offline govulncheck DB, fuzz,
+# integration smoke).
+#
+# Tool versions:
+# - The Go job uses go-version-file (the go.mod `go` directive). Since the floor
+#   was brought forward to 1.27.5 (see IMPROVEMENTS.md P4.5), this is the same
+#   version the Nix job pins in nix/versions.nix — one toolchain everywhere
+#   (floor == hermetic build == CI). The 1.27.5 toolchain pin also reverts the
+#   GO-2026-7052 finding that go1.27.4 (nixpkgs) would produce; see
+#   nix/tests/govulncheck.nix and nix/versions.nix for the history.
+# - golangci-lint v2.16.0 and gosec v2.30.0 match nix/versions.nix /
+#   nixpkgs at the time the flake was last validated (see nix/README.md).
+#
+# CI adds a `doc-sync` guard: the staged-tree-only artifacts removed in
+# P4.1/P4.2 (integration-tests/output, the ACM PDF) must not come back.
+---
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  go:
+    name: Go (vet, race, golangci ×2, gosec)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed on: $unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test -race
+        run: go test -race -short -count=1 ./...
+
+      - name: golangci-lint (default config)
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.16.0
+
+      - name: golangci-lint (comprehensive config)
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.16.0
+          args: --config .golangci-comprehensive.yml
+
+      - name: gosec
+        run: |
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
+          gosec -fmt=text ./...
+
+  v2:
+    name: v2 module (vet, race, golangci ×2, gosec)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: v2
+    steps:
+      - uses: actions/checkout@v4
+
+      # Same toolchain as the root module (v2/go.mod carries the same floor,
+      # 1.27.5). stdlib-only: no go.sum, so the setup-go dependency cache has
+      # nothing to key on — disabled rather than relying on its no-go.sum
+      # fallback warning.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: v2/go.mod
+          cache: false
+
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed on: $unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test -race
+        run: go test -race -count=1 ./...
+
+      - name: golangci-lint (default config)
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.16.0
+          working-directory: v2
+
+      - name: golangci-lint (comprehensive config)
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.16.0
+          args: --config .golangci-comprehensive.yml
+          working-directory: v2
+
+      - name: gosec
+        run: |
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
+          gosec -fmt=text ./...
+
+  nix:
+    name: Nix (flake check — all 25 checks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generated artifacts must not be re-committed (P4.1/P4.2)
+        run: |
+          if git ls-files --error-unmatch 'integration-tests/output/*' 2>/dev/null; then
+            echo "integration-tests/output/ is generated (gitignored) — do not commit it"; exit 1
+          fi
+          if git ls-files --error-unmatch 'documentation/*.pdf' 2>/dev/null; then
+            echo "PDFs do not belong in the repo — cite the DOI instead (see README)"; exit 1
+          fi
+
+      - uses: DeterminateSystems/nix-installer-action@v16
+
+      - name: nix flake check
+        run: nix flake check -L

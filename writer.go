@@ -1,6 +1,8 @@
 package ring
 
 import (
+	"context"
+	"sync/atomic"
 	"time"
 )
 
@@ -8,25 +10,25 @@ import (
 type RetryStrategy int
 
 const (
-	// SleepBackoff: Current behavior - retry same shard, then sleep
+	// SleepBackoff retries the same shard, then sleeps (the legacy default)
 	SleepBackoff RetryStrategy = iota
 
-	// NextShard: Try all shards in round-robin before sleeping
+	// NextShard tries all shards in round-robin before sleeping
 	NextShard
 
-	// RandomShard: Try random shards before sleeping
+	// RandomShard tries random shards before sleeping
 	RandomShard
 
-	// AdaptiveBackoff: Exponential backoff with jitter on same shard
+	// AdaptiveBackoff retries the same shard with exponential backoff and jitter
 	AdaptiveBackoff
 
-	// SpinThenYield: Yield processor instead of sleeping (lowest latency, highest CPU)
+	// SpinThenYield yields the processor instead of sleeping (lowest latency, highest CPU)
 	SpinThenYield
 
-	// Hybrid: NextShard + AdaptiveBackoff combined
+	// Hybrid combines NextShard traversal with AdaptiveBackoff
 	Hybrid
 
-	// AutoAdaptive: Starts with Yield (fast), relaxes to Sleep when idle
+	// AutoAdaptive starts with Yield (fast), relaxes to Sleep when idle
 	// Best for high-throughput scenarios that also need CPU-friendliness when idle
 	AutoAdaptive
 )
@@ -207,10 +209,19 @@ const (
 	AdaptiveModeSleep
 )
 
-// writerState holds per-writer mutable state for adaptive strategies
+// writerState holds per-writer mutable state for adaptive strategies.
+// backoffCount is atomic: it is written on the writer's failure path and
+// read by tests (the fuzz oracle) from other goroutines.
 type writerState struct {
 	currentBackoff time.Duration
-	backoffCount   int
+	backoffCount   atomic.Int32
+
+	// ctxDone, when non-nil, is the Done channel of the context passed to
+	// WriteWithBackoffContext; strategies check it once per backoff cycle
+	// and bail out with false when it is closed. nil on the WriteWithBackoff
+	// and Writer paths. A context whose Done() is nil (Background, todo) is
+	// indistinguishable from no context: it can never be canceled.
+	ctxDone <-chan struct{}
 
 	// AutoAdaptive state
 	adaptiveMode    AdaptiveMode
@@ -230,8 +241,44 @@ type Writer struct {
 	state      *writerState // Mutable state for adaptive strategies
 }
 
+// canceled reports whether a context-aware write should stop retrying.
+// The plain (non-context) paths pay one predictable nil check per backoff
+// cycle — never on the per-attempt hot path — and the context path adds
+// one non-blocking channel receive.
+func (state *writerState) canceled() bool {
+	if state.ctxDone == nil {
+		return false
+	}
+	select {
+	case <-state.ctxDone:
+		return true
+	default:
+		return false
+	}
+}
+
+// normalizeWriteConfig fills in defaults for zero-valued fields so every
+// strategy is safe to call with a zero-value WriteConfig (P1.3: MaxRetries
+// <= 0 used to busy-sleep forever without ever attempting a single write —
+// see IMPROVEMENTS.md and fuzz_test.go FuzzWriteWithBackoffZeroConfig).
+func normalizeWriteConfig(config *WriteConfig) {
+	if config.MaxRetries <= 0 {
+		config.MaxRetries = 10
+	}
+	if config.BackoffDuration <= 0 {
+		config.BackoffDuration = 100 * time.Microsecond
+	}
+	if config.BackoffMultiplier <= 0 {
+		config.BackoffMultiplier = 2.0
+	}
+	if config.MaxBackoffDuration <= 0 {
+		config.MaxBackoffDuration = 10 * time.Millisecond
+	}
+}
+
 // NewWriter creates a writer with the strategy function resolved once
 func NewWriter(ring *ShardedRing, producerID uint64, config WriteConfig) *Writer {
+	normalizeWriteConfig(&config)
 	w := &Writer{
 		ring:       ring,
 		config:     config,
@@ -273,15 +320,17 @@ func (w *Writer) Write(value any) bool {
 // Reset resets the writer state (useful for reusing writers)
 func (w *Writer) Reset() {
 	w.state.currentBackoff = w.config.BackoffDuration
-	w.state.backoffCount = 0
+	w.state.backoffCount.Store(0)
 	w.state.adaptiveMode = AdaptiveModeYield
 	w.state.idleIterations = 0
 	w.state.warmupRemaining = 0
 }
 
 // WriteWithBackoff writes a value with configurable retry and backoff behavior
-// It tries MaxRetries times, then sleeps for BackoffDuration, and repeats
-// Returns true on success, false if MaxBackoffs is reached (when MaxBackoffs > 0)
+// according to config.Strategy (defaulting to SleepBackoff for the zero value).
+// It tries MaxRetries times, sleeps for BackoffDuration, and repeats.
+// Returns true on success, false if MaxBackoffs is reached (when MaxBackoffs > 0).
+// Zero-valued fields of config are normalized to the documented defaults.
 //
 // Example usage:
 //
@@ -294,26 +343,44 @@ func (w *Writer) Reset() {
 //	    // Handle: ring is persistently full, consider dropping or signaling backpressure
 //	}
 func (r *ShardedRing) WriteWithBackoff(producerID uint64, value any, config WriteConfig) bool {
-	shard := r.selectShard(producerID)
-	backoffCount := 0
+	normalizeWriteConfig(&config)
+	// P1.2: this used to ignore config.Strategy and always run the SleepBackoff
+	// loop, so a NextShard config would sleep on a full home shard while every
+	// other shard had space (fuzz_test.go FuzzWriteWithBackoffStrategy). The
+	// state is per-call: MaxBackoffs is a per-call budget here, matching the
+	// doc comment.
+	state := &writerState{currentBackoff: config.BackoffDuration}
+	return resolveStrategy(config.Strategy)(r, producerID, value, &config, state)
+}
 
-	for {
-		// Try MaxRetries times before sleeping
-		for retry := 0; retry < config.MaxRetries; retry++ {
-			if shard.write(value) {
-				return true
-			}
-		}
-
-		// All retries failed, backoff
-		backoffCount++
-
-		// Check if we've exceeded max backoffs (if limit is set)
-		if config.MaxBackoffs > 0 && backoffCount >= config.MaxBackoffs {
-			return false
-		}
-
-		// Sleep to reduce contention and let consumer catch up
-		time.Sleep(config.BackoffDuration)
+// WriteWithBackoffContext is WriteWithBackoff with a cancellation escape
+// hatch: it checks ctx between backoff cycles — never mid-retry-batch, never
+// mid-spin — and returns false as soon as ctx is done, in addition to the
+// MaxBackoffs bail-out. Use it to bound how long a persistently full ring
+// can stall a producer: WriteWithBackoff with MaxBackoffs: 0 blocks forever
+// by design.
+//
+// A context that is already done fails fast: the write returns false
+// without attempting. A nil ctx is treated as context.Background()
+// (never canceled).
+//
+// Example usage:
+//
+//	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+//	defer cancel()
+//	if !ring.WriteWithBackoffContext(ctx, producerID, value, config) {
+//		// Timed out or context canceled: drop, log, or apply backpressure upstream
+//	}
+func (r *ShardedRing) WriteWithBackoffContext(ctx context.Context, producerID uint64, value any, config WriteConfig) bool {
+	if ctx == nil {
+		ctx = context.Background()
 	}
+	normalizeWriteConfig(&config)
+	// Per-call state like WriteWithBackoff (same P1.1/P1.2 rationale);
+	// ctxDone is the only addition.
+	state := &writerState{
+		currentBackoff: config.BackoffDuration,
+		ctxDone:        ctx.Done(),
+	}
+	return resolveStrategy(config.Strategy)(r, producerID, value, &config, state)
 }

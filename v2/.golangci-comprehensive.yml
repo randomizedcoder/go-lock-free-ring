@@ -1,0 +1,66 @@
+# .golangci-comprehensive.yml
+#
+# Tier 2 — comprehensive lint: everything in .golangci.yml (the gating tier)
+# plus the deeper linters. Findings here are fixed, not excluded; an exclusion
+# needs a written reason in this file.
+#
+# Run:
+#   nix build .#test-lint-comprehensive -L
+#   lint-comprehensive            (inside nix develop)
+version: "2"
+
+run:
+  timeout: 5m
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+linters:
+  default: standard
+  enable:
+    # Tier 1 (.golangci.yml) is `standard`: govet, errcheck, staticcheck,
+    # unused, ineffassign.
+    # --- Tier 2 additions ---
+    - gocyclo        # cyclomatic complexity
+    - funlen         # function length
+    - dupl           # duplicated code
+    - goconst        # repeated strings
+    - prealloc       # slice pre-allocation
+    - unconvert      # unnecessary type conversions
+    - nakedret       # naked returns
+    - misspell       # spelling
+    - gocritic       # style + correctness checks
+    - revive         # golint successor
+
+  settings:
+    govet:
+      enable-all: true
+      disable:
+        # Struct alignment suggestions are noisy and not bugs.
+        - fieldalignment
+        # err shadowing is idiomatic Go; the repo uses it throughout.
+        - shadow
+    gocyclo:
+      min-complexity: 25
+    funlen:
+      lines: 120
+      statements: 60
+    dupl:
+      threshold: 80
+    goconst:
+      min-occurrences: 4
+
+  exclusions:
+    warn-unused: true
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+output:
+  formats:
+    text:
+      print-issued-lines: true
+      print-linter-name: true

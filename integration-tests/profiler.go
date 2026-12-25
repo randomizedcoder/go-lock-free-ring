@@ -12,6 +12,7 @@ import (
 // ProfileType represents a supported profiling mode
 type ProfileType string
 
+// Profile types accepted by ProfileSession (pprof profile names).
 const (
 	ProfileCPU    ProfileType = "cpu"
 	ProfileMem    ProfileType = "mem"
@@ -69,10 +70,12 @@ func ParseProfileTypes(s string) []ProfileType {
 
 // ProfileSession manages profile collection for a test suite
 type ProfileSession struct {
-	OutputDir    string          // Base directory for profiles
-	ProfilesDir  string          // Subdirectory for profile files
-	ProfileTypes []ProfileType   // Profile types to collect
+	OutputDir    string             // Base directory for profiles
+	ProfilesDir  string             // Subdirectory for profile files
+	ProfileTypes []ProfileType      // Profile types to collect
 	Results      []ProfileRunResult // Results from profile runs
+	root         *os.Root           // OutputDir opened as a contained root
+	sessionDir   string             // Profile dir name relative to root
 }
 
 // ProfileRunResult contains the result of running a test with profiling
@@ -84,26 +87,41 @@ type ProfileRunResult struct {
 	Error       error
 }
 
+// Close releases the session's output root.
+func (ps *ProfileSession) Close() error {
+	return ps.root.Close()
+}
+
 // NewProfileSession creates a new profile collection session
 func NewProfileSession(outputDir string, profileTypes []ProfileType) (*ProfileSession, error) {
 	// Create unique profiles directory with timestamp
 	timestamp := time.Now().Format("20060102-150405")
 	profilesDir := filepath.Join(outputDir, "profiles", timestamp)
+	sessionDir := filepath.Join("profiles", timestamp)
 
-	if err := os.MkdirAll(profilesDir, 0755); err != nil {
+	if err := os.MkdirAll(profilesDir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create profiles directory: %w", err)
+	}
+
+	// Confine profile-file operations to OutputDir; everything below works
+	// on names under this root.
+	root, err := os.OpenRoot(outputDir)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open profile root: %w", err)
 	}
 
 	return &ProfileSession{
 		OutputDir:    outputDir,
 		ProfilesDir:  profilesDir,
 		ProfileTypes: profileTypes,
+		root:         root,
+		sessionDir:   sessionDir,
 	}, nil
 }
 
 // RunWithProfiling runs a single test with each configured profile type
 func (ps *ProfileSession) RunWithProfiling(ctx context.Context, executor *Executor, tc TestCase) []ProfileRunResult {
-	var results []ProfileRunResult
+	results := make([]ProfileRunResult, 0, len(ps.ProfileTypes))
 
 	for _, profType := range ps.ProfileTypes {
 		result := ProfileRunResult{
@@ -131,25 +149,29 @@ func (ps *ProfileSession) RunWithProfiling(ctx context.Context, executor *Execut
 		// Check if profile file was created
 		// pkg/profile creates files like cpu.pprof, mem.pprof in the profilepath directory
 		expectedProfName := getProfileFileName(profType)
-		actualProfPath := filepath.Join(executor.OutputDir, "profiles", expectedProfName)
+		actualProfName := filepath.Join("profiles", expectedProfName)
 
-		// Move the profile to our session directory with test-specific name
-		if _, err := os.Stat(actualProfPath); err == nil {
-			targetPath := filepath.Join(ps.ProfilesDir, fmt.Sprintf("%s_%s.pprof", tc.ID, profType))
-			if err := os.Rename(actualProfPath, targetPath); err != nil {
+		// Move the profile to our session directory with test-specific name.
+		// targetName is relative to the session root; the absolute targetPath
+		// is only for reporting.
+		targetName := filepath.Join(ps.sessionDir, fmt.Sprintf("%s_%s.pprof", tc.ID, profType))
+		targetPath := filepath.Join(ps.ProfilesDir, fmt.Sprintf("%s_%s.pprof", tc.ID, profType))
+		if _, err := ps.root.Stat(actualProfName); err == nil {
+			if err := ps.root.Rename(actualProfName, targetName); err != nil {
 				// If rename fails (cross-device), try copy
-				data, readErr := os.ReadFile(actualProfPath)
+				data, readErr := ps.root.ReadFile(actualProfName)
 				if readErr == nil {
-					os.WriteFile(targetPath, data, 0644)
-					os.Remove(actualProfPath)
+					// Best-effort fallback copy; report the rename error below if this also fails.
+					_ = ps.root.WriteFile(targetName, data, 0600)
+					_ = ps.root.Remove(actualProfName)
 				}
 			}
 			result.ProfilePath = targetPath
 		} else {
 			// Profile file not found - check alternate location
-			altPath := filepath.Join(executor.OutputDir, "profiles", tc.ID+"_"+string(profType)+".prof")
-			if _, err := os.Stat(altPath); err == nil {
-				result.ProfilePath = altPath
+			altName := filepath.Join("profiles", tc.ID+"_"+string(profType)+".prof")
+			if _, err := ps.root.Stat(altName); err == nil {
+				result.ProfilePath = filepath.Join(executor.OutputDir, altName)
 			}
 		}
 
@@ -267,4 +289,3 @@ func (pts *ProfileTestSuite) Run(ctx context.Context, valCfg ValidationConfig) (
 
 	return result, nil
 }
-

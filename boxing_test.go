@@ -8,7 +8,7 @@ import (
 type testItem struct{ val int }
 
 func BenchmarkWriterNoBoxing(b *testing.B) {
-	r, _ := NewShardedRing(1000000, 8)
+	r, _ := NewShardedRing(1048576, 8)
 	config := WriteConfig{
 		Strategy:   NextShard,
 		MaxRetries: 10,
@@ -35,7 +35,7 @@ func BenchmarkWriterNoBoxing(b *testing.B) {
 }
 
 func BenchmarkWriterWithBoxing(b *testing.B) {
-	r, _ := NewShardedRing(1000000, 8)
+	r, _ := NewShardedRing(1048576, 8)
 	config := WriteConfig{
 		Strategy:   NextShard,
 		MaxRetries: 10,
@@ -54,5 +54,3 @@ func BenchmarkWriterWithBoxing(b *testing.B) {
 		}
 	}
 }
-
-

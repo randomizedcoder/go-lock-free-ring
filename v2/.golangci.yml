@@ -1,0 +1,13 @@
+# golangci-lint configuration
+#
+# Run via `make lint` (v1 tree; for v2 run golangci-lint in v2/) or the Nix check `nix build .#test-lint -L`.
+# Uses golangci-lint v2 (schema "2"); default linter set
+# (errcheck, govet, ineffassign, staticcheck, unused).
+#
+# No exclusions: findings in library, tool, and test code are fixed in the
+# source, not suppressed here. Deeper linters (gocyclo, funlen, dupl, ...)
+# run via .golangci-comprehensive.yml — also without exclusions.
+version: "2"
+
+linters:
+  default: standard

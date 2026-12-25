@@ -1,13 +1,16 @@
+// Package integration_tests drives the end-to-end ring benchmarks: it
+// executes the cmd/ring binary over a matrix of configurations, collects
+// pprof profiles and writes the HTML reports.
 package integration_tests
 
 import (
-	"bufio"
-	"bytes"
 	"fmt"
-	"os/exec"
-	"regexp"
-	"strconv"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
+
+	"github.com/google/pprof/profile"
 )
 
 // ProfileAnalyzer analyzes profile files using go tool pprof
@@ -43,7 +46,10 @@ type ProfileAnalysisResult struct {
 	Error        error
 }
 
-// Analyze runs go tool pprof on a profile file and extracts the top entries
+// Analyze parses a profile file and extracts the top entries. It reads the
+// pprof protobuf directly (github.com/google/pprof/profile, already a
+// dependency of fgprof) instead of shelling out to `go tool pprof -top`,
+// so the harness needs no go toolchain in PATH and no output-text parsing.
 func (pa *ProfileAnalyzer) Analyze(profPath string, profType ProfileType, testID string) (*ProfileAnalysisResult, error) {
 	result := &ProfileAnalysisResult{
 		TestID:      testID,
@@ -51,33 +57,32 @@ func (pa *ProfileAnalyzer) Analyze(profPath string, profType ProfileType, testID
 		FilePath:    profPath,
 	}
 
-	// Build pprof command
-	args := []string{"tool", "pprof", "-top", fmt.Sprintf("-nodecount=%d", pa.TopCount)}
-
-	// Add sample_index for memory profiles
-	switch profType {
-	case ProfileMem, ProfileHeap:
-		args = append(args, "-sample_index=inuse_space")
-	case ProfileAllocs:
-		args = append(args, "-sample_index=alloc_objects")
+	// Contain the read to the profile's own directory: the analyzer only
+	// ever reads profiles the harness itself wrote, and os.Root makes that
+	// containment kernel-enforced.
+	root, err := os.OpenRoot(filepath.Dir(profPath))
+	if err != nil {
+		result.Error = fmt.Errorf("failed to open profile directory: %w", err)
+		return result, result.Error
 	}
+	defer func() { _ = root.Close() }()
 
-	args = append(args, profPath)
+	f, err := root.Open(filepath.Base(profPath))
+	if err != nil {
+		result.Error = fmt.Errorf("failed to open profile: %w", err)
+		return result, result.Error
+	}
+	defer func() { _ = f.Close() }()
 
-	cmd := exec.Command("go", args...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		result.Error = fmt.Errorf("pprof failed: %w\nstderr: %s", err, stderr.String())
+	p, err := profile.Parse(f)
+	if err != nil {
+		result.Error = fmt.Errorf("failed to parse profile: %w", err)
 		return result, result.Error
 	}
 
-	// Parse the output
-	entries, total, err := parseTopOutput(stdout.String())
+	entries, total, err := pa.top(p, profType)
 	if err != nil {
-		result.Error = fmt.Errorf("failed to parse pprof output: %w", err)
+		result.Error = err
 		return result, result.Error
 	}
 
@@ -87,65 +92,147 @@ func (pa *ProfileAnalyzer) Analyze(profPath string, profType ProfileType, testID
 	return result, nil
 }
 
-// parseTopOutput parses the output of `go tool pprof -top`
-//
-// Example output format:
-// Showing nodes accounting for 4.52s, 90.04% of 5.02s total
-// Showing top 5 nodes out of 45
-//       flat  flat%   sum%        cum   cum%
-//      2.50s 49.80% 49.80%      2.50s 49.80%  runtime.usleep
-//      1.20s 23.90% 73.71%      1.20s 23.90%  sync/atomic.AddUint64
-//      0.50s  9.96% 83.67%      0.60s 11.95%  main.producer
-//      0.20s  3.98% 87.65%      0.20s  3.98%  runtime.madvise
-//      0.12s  2.39% 90.04%      4.90s 97.61%  main.consumer
-func parseTopOutput(output string) ([]ProfileEntry, string, error) {
-	var entries []ProfileEntry
-	var totalSamples string
+// top computes the TopCount functions with the largest self (flat) value,
+// matching the columns of `go tool pprof -top`: flat is the sample value
+// attributed to the leaf frame of each sample's stack, cum the value
+// attributed to every frame, sum% the running total of flat%.
+func (pa *ProfileAnalyzer) top(p *profile.Profile, profType ProfileType) ([]ProfileEntry, string, error) {
+	idx := sampleIndex(p, profType)
+	unit := p.SampleType[idx].Unit
 
-	// Regex for total line
-	totalRe := regexp.MustCompile(`of ([\d.]+\w+) total`)
-	// Regex for data lines
-	// Match: flat flat% sum% cum cum% function
-	// Example: "2.50s 49.80% 49.80%      2.50s 49.80%  runtime.usleep"
-	dataRe := regexp.MustCompile(`^\s*([\d.]+\w*)\s+([\d.]+)%\s+([\d.]+)%\s+([\d.]+\w*)\s+([\d.]+)%\s+(.+)$`)
-
-	scanner := bufio.NewScanner(strings.NewReader(output))
-	rank := 0
-
-	for scanner.Scan() {
-		line := scanner.Text()
-
-		// Extract total
-		if matches := totalRe.FindStringSubmatch(line); matches != nil {
-			totalSamples = matches[1]
+	flat := make(map[string]int64)
+	cum := make(map[string]int64)
+	var total int64
+	for _, s := range p.Sample {
+		v := s.Value[idx]
+		total += v
+		for _, loc := range s.Location {
+			cum[locationName(loc)] += v
 		}
-
-		// Skip header lines
-		if strings.Contains(line, "flat%") || strings.Contains(line, "Showing") {
-			continue
-		}
-
-		// Parse data lines
-		if matches := dataRe.FindStringSubmatch(line); matches != nil {
-			rank++
-			flatPct, _ := strconv.ParseFloat(matches[2], 64)
-			sumPct, _ := strconv.ParseFloat(matches[3], 64)
-			cumPct, _ := strconv.ParseFloat(matches[5], 64)
-
-			entry := ProfileEntry{
-				Rank:     rank,
-				Flat:     matches[1],
-				FlatPct:  flatPct,
-				Sum:      sumPct,
-				Cum:      matches[4],
-				CumPct:   cumPct,
-				Function: strings.TrimSpace(matches[6]),
-			}
-			entries = append(entries, entry)
+		// The pprof wire format lists a sample's locations leaf-first.
+		if len(s.Location) > 0 {
+			flat[locationName(s.Location[0])] += v
 		}
 	}
 
-	return entries, totalSamples, nil
+	names := make([]string, 0, len(flat))
+	for name := range flat {
+		names = append(names, name)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if flat[names[i]] != flat[names[j]] {
+			return flat[names[i]] > flat[names[j]]
+		}
+		return cum[names[i]] > cum[names[j]]
+	})
+
+	if len(names) > pa.TopCount {
+		names = names[:pa.TopCount]
+	}
+
+	entries := make([]ProfileEntry, 0, len(names))
+	var sumPct float64
+	for i, name := range names {
+		flatPct := pct(flat[name], total)
+		cumPct := pct(cum[name], total)
+		sumPct += flatPct
+		entries = append(entries, ProfileEntry{
+			Rank:     i + 1,
+			Flat:     fmtValue(flat[name], unit),
+			FlatPct:  flatPct,
+			Sum:      sumPct,
+			Cum:      fmtValue(cum[name], unit),
+			CumPct:   cumPct,
+			Function: name,
+		})
+	}
+
+	return entries, fmtValue(total, unit), nil
+}
+
+// sampleIndex picks the sample-value column `go tool pprof -top` would use
+// for the profile type: the named index where the profile has one, else the
+// profile's default (its last sample type, e.g. cpu/nanoseconds or
+// mutex delay/nanoseconds).
+func sampleIndex(p *profile.Profile, profType ProfileType) int {
+	want := ""
+	switch profType {
+	case ProfileMem, ProfileHeap:
+		want = "inuse_space"
+	case ProfileAllocs:
+		want = "alloc_objects"
+	case ProfileCPU:
+		want = "cpu"
+	case ProfileMutex, ProfileBlock:
+		want = "delay"
+	}
+	for i, st := range p.SampleType {
+		if st.Type == want {
+			return i
+		}
+	}
+	return len(p.SampleType) - 1
+}
+
+// locationName returns the function a location is attributed to: the first
+// (innermost) inline frame, as pprof displays it.
+func locationName(loc *profile.Location) string {
+	if len(loc.Line) == 0 || loc.Line[0].Function == nil {
+		return "??"
+	}
+	return loc.Line[0].Function.Name
+}
+
+// pct returns v as a percentage of total.
+func pct(v, total int64) float64 {
+	if total == 0 {
+		return 0
+	}
+	return 100 * float64(v) / float64(total)
+}
+
+// fmtValue renders a sample value in the unit pprof -top would use: seconds
+// or milliseconds for time ("74.69s", "11.20ms"), kB/MB/GB (binary, as
+// pprof labels them) for bytes, plain integers for counts.
+func fmtValue(v int64, unit string) string {
+	switch unit {
+	case "nanoseconds":
+		return fmtDuration(v)
+	case "bytes":
+		return fmtBytes(v)
+	default: // "count" and anything else
+		return fmt.Sprintf("%d", v)
+	}
+}
+
+func fmtDuration(ns int64) string {
+	switch {
+	case ns == 0:
+		return "0"
+	case ns >= 1_000_000_000:
+		return fmt.Sprintf("%.2fs", float64(ns)/1e9)
+	case ns >= 1_000_000:
+		return fmt.Sprintf("%.2fms", float64(ns)/1e6)
+	case ns >= 1_000:
+		return fmt.Sprintf("%.2fµs", float64(ns)/1e3)
+	default:
+		return fmt.Sprintf("%dns", ns)
+	}
+}
+
+func fmtBytes(b int64) string {
+	switch {
+	case b == 0:
+		return "0"
+	case b >= 1<<30:
+		return fmt.Sprintf("%.2fGB", float64(b)/(1<<30))
+	case b >= 1<<20:
+		return fmt.Sprintf("%.2fMB", float64(b)/(1<<20))
+	case b >= 1<<10:
+		return fmt.Sprintf("%.2fkB", float64(b)/(1<<10))
+	default:
+		return fmt.Sprintf("%dB", b)
+	}
 }
 
 // AnalyzeMultiple analyzes multiple profile files
@@ -184,11 +271,11 @@ func (par *ProfileAnalysisResult) GetProfileSummary() string {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Top %d functions (total: %s):\n", len(par.TopEntries), par.TotalSamples))
+	fmt.Fprintf(&sb, "Top %d functions (total: %s):\n", len(par.TopEntries), par.TotalSamples)
 
 	for _, e := range par.TopEntries {
-		sb.WriteString(fmt.Sprintf("  %d. %s: %s (%.1f%%) cum: %s (%.1f%%)\n",
-			e.Rank, e.Function, e.Flat, e.FlatPct, e.Cum, e.CumPct))
+		fmt.Fprintf(&sb, "  %d. %s: %s (%.1f%%) cum: %s (%.1f%%)\n",
+			e.Rank, e.Function, e.Flat, e.FlatPct, e.Cum, e.CumPct)
 	}
 
 	return sb.String()
@@ -341,21 +428,21 @@ func (pc *ProfileComparison) Summary() string {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Profile comparison for %s:\n", pc.ProfileType))
+	fmt.Fprintf(&sb, "Profile comparison for %s:\n", pc.ProfileType)
 
 	if len(pc.Regressions) > 0 {
 		sb.WriteString("  Regressions:\n")
 		for _, r := range pc.Regressions {
-			sb.WriteString(fmt.Sprintf("    - %s: %.1f%% -> %.1f%% (+%.1f%%)\n",
-				r.Function, r.BaselinePct, r.CurrentPct, r.DiffPct))
+			fmt.Fprintf(&sb, "    - %s: %.1f%% -> %.1f%% (+%.1f%%)\n",
+				r.Function, r.BaselinePct, r.CurrentPct, r.DiffPct)
 		}
 	}
 
 	if len(pc.Improvements) > 0 {
 		sb.WriteString("  Improvements:\n")
 		for _, i := range pc.Improvements {
-			sb.WriteString(fmt.Sprintf("    - %s: %.1f%% -> %.1f%% (%.1f%%)\n",
-				i.Function, i.BaselinePct, i.CurrentPct, i.DiffPct))
+			fmt.Fprintf(&sb, "    - %s: %.1f%% -> %.1f%% (%.1f%%)\n",
+				i.Function, i.BaselinePct, i.CurrentPct, i.DiffPct)
 		}
 	}
 
@@ -365,4 +452,3 @@ func (pc *ProfileComparison) Summary() string {
 
 	return sb.String()
 }
-

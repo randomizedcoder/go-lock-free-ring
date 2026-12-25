@@ -1,6 +1,12 @@
 # Binaries
 bin/
-ring
+# Root-level binary from `go build ./...` — anchored so it does not also
+# ignore cmd/ring/ (which it silently did; the example app was untracked).
+/ring
+
+# Nix build symlinks
+result
+result-*
 
 # Test and benchmark outputs
 *.test

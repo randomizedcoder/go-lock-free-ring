@@ -490,6 +490,19 @@ func TestIntegrationWithProfiling(t *testing.T) {
 	t.Log("\n" + GenerateSimpleReport(suiteResult, allAnalyses))
 }
 
+// logTestMatrix summarizes which strategies and GOMAXPROCS values a test
+// set covers.
+func logTestMatrix(t *testing.T, tests []TestCase) {
+	strategies := make(map[string]int)
+	gomaxprocsVals := make(map[int]int)
+	for _, tc := range tests {
+		strategies[tc.Strategy]++
+		gomaxprocsVals[tc.GOMAXPROCS]++
+	}
+	t.Logf("Strategies: %v", strategies)
+	t.Logf("GOMAXPROCS values: %v", gomaxprocsVals)
+}
+
 // TestStrategyComparison runs strategy comparison tests
 func TestStrategyComparison(t *testing.T) {
 	if testing.Short() {
@@ -541,15 +554,7 @@ func TestStrategyComparison(t *testing.T) {
 
 	t.Logf("Running %d strategy comparison tests from set '%s'", len(tests), *testSet)
 
-	// Print test matrix info
-	strategies := make(map[string]int)
-	gomaxprocsVals := make(map[int]int)
-	for _, tc := range tests {
-		strategies[tc.Strategy]++
-		gomaxprocsVals[tc.GOMAXPROCS]++
-	}
-	t.Logf("Strategies: %v", strategies)
-	t.Logf("GOMAXPROCS values: %v", gomaxprocsVals)
+	logTestMatrix(t, tests)
 
 	ctx := context.Background()
 

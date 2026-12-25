@@ -42,10 +42,10 @@ type StrategyMetrics struct {
 	AvgRateDeviation  float64 // Average rate deviation percentage
 
 	// Quality metrics
-	TotalDropped   uint64
-	TotalProduced  uint64
-	AvgDropRate    float64
-	MaxDropRate    float64
+	TotalDropped  uint64
+	TotalProduced uint64
+	AvgDropRate   float64
+	MaxDropRate   float64
 
 	// Timing metrics
 	AvgShutdownTime time.Duration
@@ -114,7 +114,7 @@ func RunStrategyComparison(ctx context.Context, executor *Executor, tests []Test
 		// Parse and validate results
 		combinedOutput := execResult.Stdout + "\n" + execResult.Stderr
 		metrics, parseErr := ParseOutput(combinedOutput)
-		
+
 		var validation *ValidationResult
 		if metrics != nil && metrics.HasValidStats() {
 			validation = Validate(tc, metrics, DefaultValidationConfig())
@@ -243,41 +243,41 @@ type StrategyReportData struct {
 	MatrixTable     []MatrixTableRow
 
 	// Recommendations
-	Recommendations []string
-	BestStrategy    string
+	Recommendations   []string
+	BestStrategy      string
 	BestForContention string
 }
 
 // StrategyTableRow represents one row in the strategy comparison table
 type StrategyTableRow struct {
-	Strategy           string
-	TestCount          int
-	PassRate           float64
-	ThroughputEff      float64 // Achieved/Expected %
-	AvgRateDeviation   float64
-	AvgDropRate        float64
-	MaxDropRate        float64
-	AvgShutdownTimeMs  float64
+	Strategy          string
+	TestCount         int
+	PassRate          float64
+	ThroughputEff     float64 // Achieved/Expected %
+	AvgRateDeviation  float64
+	AvgDropRate       float64
+	MaxDropRate       float64
+	AvgShutdownTimeMs float64
 }
 
 // GOMAXPROCSTableRow represents one row in the GOMAXPROCS comparison table
 type GOMAXPROCSTableRow struct {
-	GOMAXPROCS        int
-	GOMAXPROCSLabel   string
-	TestCount         int
-	PassRate          float64
-	ThroughputEff     float64
-	AvgDropRate       float64
+	GOMAXPROCS      int
+	GOMAXPROCSLabel string
+	TestCount       int
+	PassRate        float64
+	ThroughputEff   float64
+	AvgDropRate     float64
 }
 
 // MatrixTableRow represents strategy × GOMAXPROCS combination
 type MatrixTableRow struct {
-	Strategy      string
-	GOMAXPROCS    int
+	Strategy        string
+	GOMAXPROCS      int
 	GOMAXPROCSLabel string
-	PassRate      float64
-	ThroughputEff float64
-	AvgDropRate   float64
+	PassRate        float64
+	ThroughputEff   float64
+	AvgDropRate     float64
 }
 
 // GenerateStrategyComparisonReport creates an HTML report for strategy comparison
@@ -290,24 +290,30 @@ func GenerateStrategyComparisonReport(result *StrategyComparisonResult, outputDi
 	}
 
 	filename := fmt.Sprintf("strategy-comparison-%s.html", time.Now().Format("20060102-150405"))
-	reportPath := filepath.Join(outputDir, filename)
 
-	f, err := os.Create(reportPath)
+	// Write the report under a contained root: the filename and symlink
+	// are names under outputDir, never absolute paths (gosec G304).
+	root, err := os.OpenRoot(outputDir)
+	if err != nil {
+		return "", fmt.Errorf("failed to open report root: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
+	f, err := root.Create(filename)
 	if err != nil {
 		return "", fmt.Errorf("failed to create report file: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	if err := tmpl.Execute(f, data); err != nil {
 		return "", fmt.Errorf("failed to execute template: %w", err)
 	}
 
 	// Create latest symlink
-	latestPath := filepath.Join(outputDir, "strategy-comparison-latest.html")
-	os.Remove(latestPath)
-	os.Symlink(filename, latestPath)
+	_ = root.Remove("strategy-comparison-latest.html")
+	_ = root.Symlink(filename, "strategy-comparison-latest.html")
 
-	return reportPath, nil
+	return filepath.Join(outputDir, filename), nil
 }
 
 // buildStrategyReportData converts comparison results to report data
@@ -330,7 +336,7 @@ func buildStrategyReportData(result *StrategyComparisonResult) StrategyReportDat
 	}
 
 	// Build strategy table (sorted by throughput efficiency)
-	var strategyRows []StrategyTableRow
+	strategyRows := make([]StrategyTableRow, 0, len(result.ByStrategy))
 	for strategy, sm := range result.ByStrategy {
 		row := StrategyTableRow{
 			Strategy:          strategy,
@@ -350,7 +356,7 @@ func buildStrategyReportData(result *StrategyComparisonResult) StrategyReportDat
 	data.StrategyTable = strategyRows
 
 	// Build GOMAXPROCS table
-	var gmpRows []GOMAXPROCSTableRow
+	gmpRows := make([]GOMAXPROCSTableRow, 0, len(result.ByGOMAXPROCS))
 	for gmp, sm := range result.ByGOMAXPROCS {
 		label := fmt.Sprintf("%d", gmp)
 		if gmp == 0 {
@@ -496,13 +502,13 @@ func GenerateSimpleStrategyReport(result *StrategyComparisonResult) string {
 			passed++
 		}
 	}
-	sb.WriteString(fmt.Sprintf("Total Tests: %d, Passed: %d, Failed: %d\n\n",
-		len(result.TestResults), passed, len(result.TestResults)-passed))
+	fmt.Fprintf(&sb, "Total Tests: %d, Passed: %d, Failed: %d\n\n",
+		len(result.TestResults), passed, len(result.TestResults)-passed)
 
 	// Strategy comparison table
 	sb.WriteString("== Strategy Comparison ==\n")
-	sb.WriteString(fmt.Sprintf("%-15s %6s %10s %10s %10s\n",
-		"Strategy", "Tests", "Pass%", "Throughput", "Drop%"))
+	fmt.Fprintf(&sb, "%-15s %6s %10s %10s %10s\n",
+		"Strategy", "Tests", "Pass%", "Throughput", "Drop%")
 	sb.WriteString(strings.Repeat("-", 55) + "\n")
 
 	// Sort by throughput efficiency
@@ -510,7 +516,7 @@ func GenerateSimpleStrategyReport(result *StrategyComparisonResult) string {
 		name string
 		sm   *StrategyMetrics
 	}
-	var rows []stratRow
+	rows := make([]stratRow, 0, len(result.ByStrategy))
 	for name, sm := range result.ByStrategy {
 		rows = append(rows, stratRow{name, sm})
 	}
@@ -519,17 +525,17 @@ func GenerateSimpleStrategyReport(result *StrategyComparisonResult) string {
 	})
 
 	for _, r := range rows {
-		sb.WriteString(fmt.Sprintf("%-15s %6d %9.1f%% %9.1f%% %9.2f%%\n",
+		fmt.Fprintf(&sb, "%-15s %6d %9.1f%% %9.1f%% %9.2f%%\n",
 			r.name, r.sm.TestCount, r.sm.PassRate(),
-			r.sm.ThroughputEfficiency(), r.sm.AvgDropRate))
+			r.sm.ThroughputEfficiency(), r.sm.AvgDropRate)
 	}
 	sb.WriteString("\n")
 
 	// GOMAXPROCS comparison
 	if len(result.ByGOMAXPROCS) > 1 {
 		sb.WriteString("== GOMAXPROCS Impact ==\n")
-		sb.WriteString(fmt.Sprintf("%-12s %6s %10s %10s\n",
-			"GOMAXPROCS", "Tests", "Throughput", "Drop%"))
+		fmt.Fprintf(&sb, "%-12s %6s %10s %10s\n",
+			"GOMAXPROCS", "Tests", "Throughput", "Drop%")
 		sb.WriteString(strings.Repeat("-", 42) + "\n")
 
 		for gmp, sm := range result.ByGOMAXPROCS {
@@ -537,8 +543,8 @@ func GenerateSimpleStrategyReport(result *StrategyComparisonResult) string {
 			if gmp == 0 {
 				label = "default"
 			}
-			sb.WriteString(fmt.Sprintf("%-12s %6d %9.1f%% %9.2f%%\n",
-				label, sm.TestCount, sm.ThroughputEfficiency(), sm.AvgDropRate))
+			fmt.Fprintf(&sb, "%-12s %6d %9.1f%% %9.2f%%\n",
+				label, sm.TestCount, sm.ThroughputEfficiency(), sm.AvgDropRate)
 		}
 		sb.WriteString("\n")
 	}
@@ -548,7 +554,7 @@ func GenerateSimpleStrategyReport(result *StrategyComparisonResult) string {
 	if len(recs) > 0 {
 		sb.WriteString("== Recommendations ==\n")
 		for i, rec := range recs {
-			sb.WriteString(fmt.Sprintf("%d. %s\n", i+1, rec))
+			fmt.Fprintf(&sb, "%d. %s\n", i+1, rec)
 		}
 	}
 
@@ -831,4 +837,3 @@ const strategyReportTemplate = `<!DOCTYPE html>
     </div>
 </body>
 </html>`
-

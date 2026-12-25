@@ -1,6 +1,7 @@
 package integration_tests
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"time"
@@ -8,63 +9,63 @@ import (
 
 // ValidationConfig defines the thresholds for test validation
 type ValidationConfig struct {
-	RateTolerance     float64       // Allowed deviation from expected rate (percentage)
-	MaxDropRate       float64       // Maximum acceptable drop rate (percentage)
-	MaxShutdownTime   time.Duration // Maximum acceptable shutdown time
+	RateTolerance   float64       // Allowed deviation from expected rate (percentage)
+	MaxDropRate     float64       // Maximum acceptable drop rate (percentage)
+	MaxShutdownTime time.Duration // Maximum acceptable shutdown time
 }
 
 // DefaultValidationConfig returns the default validation configuration
 func DefaultValidationConfig() ValidationConfig {
 	return ValidationConfig{
-		RateTolerance:   5.0,              // ±5%
-		MaxDropRate:     1.0,              // <1%
-		MaxShutdownTime: 2 * time.Second,  // <2s
+		RateTolerance:   5.0,             // ±5%
+		MaxDropRate:     1.0,             // <1%
+		MaxShutdownTime: 2 * time.Second, // <2s
 	}
 }
 
 // StrictValidationConfig returns stricter validation thresholds
 func StrictValidationConfig() ValidationConfig {
 	return ValidationConfig{
-		RateTolerance:   2.0,              // ±2%
-		MaxDropRate:     0.1,              // <0.1%
-		MaxShutdownTime: 1 * time.Second,  // <1s
+		RateTolerance:   2.0,             // ±2%
+		MaxDropRate:     0.1,             // <0.1%
+		MaxShutdownTime: 1 * time.Second, // <1s
 	}
 }
 
 // RelaxedValidationConfig returns more lenient validation thresholds
 func RelaxedValidationConfig() ValidationConfig {
 	return ValidationConfig{
-		RateTolerance:   10.0,             // ±10%
-		MaxDropRate:     5.0,              // <5%
-		MaxShutdownTime: 5 * time.Second,  // <5s
+		RateTolerance:   10.0,            // ±10%
+		MaxDropRate:     5.0,             // <5%
+		MaxShutdownTime: 5 * time.Second, // <5s
 	}
 }
 
 // TestResult contains the full result of running a test case
 type TestResult struct {
-	TestCase     TestCase
-	Execution    *ExecutionResult
-	Metrics      *ParsedMetrics
-	Validation   *ValidationResult
-	Passed       bool
-	Error        error
+	TestCase   TestCase
+	Execution  *ExecutionResult
+	Metrics    *ParsedMetrics
+	Validation *ValidationResult
+	Passed     bool
+	Error      error
 }
 
 // ValidationResult contains the results of validating test metrics
 type ValidationResult struct {
 	// Expected vs actual
-	ExpectedRate float64
-	AchievedRate float64
+	ExpectedRate  float64
+	AchievedRate  float64
 	RateDeviation float64 // Percentage
 
 	// Individual validations
-	RateValid     bool
-	RateMessage   string
+	RateValid   bool
+	RateMessage string
 
-	DropRateValid bool
+	DropRateValid   bool
 	DropRateMessage string
 
-	ShutdownValid bool
+	ShutdownValid   bool
 	ShutdownMessage string
 
 	// Overall
@@ -128,14 +129,14 @@ func Validate(tc TestCase, metrics *ParsedMetrics, cfg ValidationConfig) *Valida
 
 // TestSuiteResult contains results for a complete test suite run
 type TestSuiteResult struct {
-	Name        string
-	StartTime   time.Time
-	EndTime     time.Time
-	Duration    time.Duration
-	Results     []TestResult
-	TotalTests  int
-	PassedTests int
-	FailedTests int
+	Name         string
+	StartTime    time.Time
+	EndTime      time.Time
+	Duration     time.Duration
+	Results      []TestResult
+	TotalTests   int
+	PassedTests  int
+	FailedTests  int
 	SkippedTests int
 }
 
@@ -196,7 +197,7 @@ func RunTest(executor *Executor, tc TestCase, valCfg ValidationConfig, profileMo
 	}
 
 	// Execute the test
-	execResult, err := executor.Run(nil, tc, profileMode)
+	execResult, err := executor.Run(context.TODO(), tc, profileMode)
 	result.Execution = execResult
 
 	if err != nil {
@@ -240,4 +241,3 @@ func RunTest(executor *Executor, tc TestCase, valCfg ValidationConfig, profileMo
 
 	return result
 }
-

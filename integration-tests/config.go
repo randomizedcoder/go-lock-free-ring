@@ -7,18 +7,18 @@ import (
 
 // TestCase represents a single integration test configuration
 type TestCase struct {
-	ID          string        // Test identifier (e.g., "T001")
-	Name        string        // Human-readable name
-	Producers   int           // Number of producers
-	Rate        float64       // Per-producer rate in Mb/s
-	PacketSize  int           // Packet size in bytes
-	Frequency   int           // Consumer wake interval in ms
-	Duration    time.Duration // Test duration
-	RingSize    int           // 0 = auto-calculate
-	RingShards  int           // Number of shards (0 = match producers)
-	BTreeSize   int           // B-tree capacity
-	Strategy    string        // Retry strategy (SleepBackoff, NextShard, etc.)
-	GOMAXPROCS  int           // GOMAXPROCS setting (0 = default)
+	ID         string        // Test identifier (e.g., "T001")
+	Name       string        // Human-readable name
+	Producers  int           // Number of producers
+	Rate       float64       // Per-producer rate in Mb/s
+	PacketSize int           // Packet size in bytes
+	Frequency  int           // Consumer wake interval in ms
+	Duration   time.Duration // Test duration
+	RingSize   int           // 0 = auto-calculate
+	RingShards int           // Number of shards (0 = match producers)
+	BTreeSize  int           // B-tree capacity
+	Strategy   string        // Retry strategy (SleepBackoff, NextShard, etc.)
+	GOMAXPROCS int           // GOMAXPROCS setting (0 = default)
 }
 
 // ExpectedTotalRate returns the expected total throughput in Mb/s
@@ -41,12 +41,12 @@ func (tc TestCase) ConfigString() string {
 
 // TestMatrixConfig defines the parameter ranges for test generation
 type TestMatrixConfig struct {
-	Producers   []int           // Producer counts to test
-	Rates       []float64       // Per-producer rates (Mb/s)
-	PacketSizes []int           // Packet sizes (bytes)
-	Frequencies []int           // Consumer wake intervals (ms)
-	Duration    time.Duration   // Test duration for each test
-	BTreeSize   int             // B-tree capacity (constant)
+	Producers   []int         // Producer counts to test
+	Rates       []float64     // Per-producer rates (Mb/s)
+	PacketSizes []int         // Packet sizes (bytes)
+	Frequencies []int         // Consumer wake intervals (ms)
+	Duration    time.Duration // Test duration for each test
+	BTreeSize   int           // B-tree capacity (constant)
 }
 
 // DefaultTestMatrixConfig returns the default test matrix configuration
@@ -87,7 +87,7 @@ func SmokeTestMatrixConfig() TestMatrixConfig {
 
 // GenerateTestCases generates all test case combinations from the matrix config
 func GenerateTestCases(cfg TestMatrixConfig) []TestCase {
-	var tests []TestCase
+	tests := make([]TestCase, 0, len(cfg.Frequencies)*len(cfg.PacketSizes)*len(cfg.Rates)*len(cfg.Producers))
 	id := 1
 
 	for _, producers := range cfg.Producers {
@@ -176,19 +176,23 @@ func CombineFilters(filters ...TestFilter) TestFilter {
 	}
 }
 
+// firstTestCaseID is the conventional ID of the first test in each
+// predefined set (goconst: five literal occurrences).
+const firstTestCaseID = "T001"
+
 // PredefinedTestSets contains curated sets of test configurations
 var PredefinedTestSets = map[string][]TestCase{
 	"smoke": {
-		{ID: "T001", Name: "smoke_basic", Producers: 4, Rate: 10, PacketSize: 1450, Frequency: 10, Duration: 3 * time.Second, BTreeSize: 2000},
+		{ID: firstTestCaseID, Name: "smoke_basic", Producers: 4, Rate: 10, PacketSize: 1450, Frequency: 10, Duration: 3 * time.Second, BTreeSize: 2000},
 	},
 	"quick": {
-		{ID: "T001", Name: "single_producer_10Mbps", Producers: 1, Rate: 10, PacketSize: 1450, Frequency: 10, Duration: 5 * time.Second, BTreeSize: 2000},
+		{ID: firstTestCaseID, Name: "single_producer_10Mbps", Producers: 1, Rate: 10, PacketSize: 1450, Frequency: 10, Duration: 5 * time.Second, BTreeSize: 2000},
 		{ID: "T002", Name: "four_producers_10Mbps", Producers: 4, Rate: 10, PacketSize: 1450, Frequency: 10, Duration: 5 * time.Second, BTreeSize: 2000},
 		{ID: "T003", Name: "four_producers_50Mbps", Producers: 4, Rate: 50, PacketSize: 1450, Frequency: 10, Duration: 5 * time.Second, BTreeSize: 2000},
 		{ID: "T004", Name: "eight_producers_50Mbps", Producers: 8, Rate: 50, PacketSize: 1450, Frequency: 10, Duration: 5 * time.Second, BTreeSize: 2000},
 	},
 	"standard": {
-		{ID: "T001", Name: "1p_10Mb_standard", Producers: 1, Rate: 10, PacketSize: 1450, Frequency: 10, Duration: 10 * time.Second, BTreeSize: 2000},
+		{ID: firstTestCaseID, Name: "1p_10Mb_standard", Producers: 1, Rate: 10, PacketSize: 1450, Frequency: 10, Duration: 10 * time.Second, BTreeSize: 2000},
 		{ID: "T002", Name: "4p_10Mb_standard", Producers: 4, Rate: 10, PacketSize: 1450, Frequency: 10, Duration: 10 * time.Second, BTreeSize: 2000},
 		{ID: "T003", Name: "4p_50Mb_standard", Producers: 4, Rate: 50, PacketSize: 1450, Frequency: 10, Duration: 10 * time.Second, BTreeSize: 2000},
 		{ID: "T004", Name: "8p_50Mb_standard", Producers: 8, Rate: 50, PacketSize: 1450, Frequency: 10, Duration: 10 * time.Second, BTreeSize: 2000},
@@ -201,10 +205,10 @@ var PredefinedTestSets = map[string][]TestCase{
 	},
 	// High-throughput tests for demonstrating maximum performance
 	"gbps": {
-		{ID: "T001", Name: "8p_125Mb_1Gbps", Producers: 8, Rate: 125, PacketSize: 1450, Frequency: 5, Duration: 10 * time.Second, RingShards: 8, BTreeSize: 4000},
+		{ID: firstTestCaseID, Name: "8p_125Mb_1Gbps", Producers: 8, Rate: 125, PacketSize: 1450, Frequency: 5, Duration: 10 * time.Second, RingShards: 8, BTreeSize: 4000},
 	},
 	"highrate": {
-		{ID: "T001", Name: "8p_125Mb_1Gbps", Producers: 8, Rate: 125, PacketSize: 1450, Frequency: 5, Duration: 10 * time.Second, RingShards: 8, BTreeSize: 4000},
+		{ID: firstTestCaseID, Name: "8p_125Mb_1Gbps", Producers: 8, Rate: 125, PacketSize: 1450, Frequency: 5, Duration: 10 * time.Second, RingShards: 8, BTreeSize: 4000},
 		{ID: "T002", Name: "16p_125Mb_2Gbps", Producers: 16, Rate: 125, PacketSize: 1450, Frequency: 5, Duration: 10 * time.Second, RingShards: 16, BTreeSize: 8000},
 	},
 }
@@ -357,27 +361,27 @@ var AllStrategies = []string{
 
 // StrategyTestMatrixConfig defines parameters for strategy comparison tests
 type StrategyTestMatrixConfig struct {
-	Strategies  []string      // Strategies to test
-	GOMAXPROCS  []int         // GOMAXPROCS values to test (0 = default)
-	Producers   []int         // Producer counts
-	Rates       []float64     // Per-producer rates (Mb/s)
-	PacketSize  int           // Packet size (constant)
-	Frequency   int           // Consumer frequency (constant)
-	Duration    time.Duration // Test duration
-	BTreeSize   int           // B-tree capacity
+	Strategies []string      // Strategies to test
+	GOMAXPROCS []int         // GOMAXPROCS values to test (0 = default)
+	Producers  []int         // Producer counts
+	Rates      []float64     // Per-producer rates (Mb/s)
+	PacketSize int           // Packet size (constant)
+	Frequency  int           // Consumer frequency (constant)
+	Duration   time.Duration // Test duration
+	BTreeSize  int           // B-tree capacity
 }
 
 // DefaultStrategyTestMatrixConfig returns a balanced config for strategy comparison
 func DefaultStrategyTestMatrixConfig() StrategyTestMatrixConfig {
 	return StrategyTestMatrixConfig{
-		Strategies:  AllStrategies,
-		GOMAXPROCS:  []int{0},              // Just default GOMAXPROCS
-		Producers:   []int{4, 8},           // Moderate producer counts
-		Rates:       []float64{10, 50},     // Moderate rates
-		PacketSize:  1450,                  // Standard packet size
-		Frequency:   10,                    // Standard consumer frequency
-		Duration:    5 * time.Second,       // Short duration for comparison
-		BTreeSize:   2000,
+		Strategies: AllStrategies,
+		GOMAXPROCS: []int{0},          // Just default GOMAXPROCS
+		Producers:  []int{4, 8},       // Moderate producer counts
+		Rates:      []float64{10, 50}, // Moderate rates
+		PacketSize: 1450,              // Standard packet size
+		Frequency:  10,                // Standard consumer frequency
+		Duration:   5 * time.Second,   // Short duration for comparison
+		BTreeSize:  2000,
 	}
 }
 
@@ -385,48 +389,48 @@ func DefaultStrategyTestMatrixConfig() StrategyTestMatrixConfig {
 // Uses various GOMAXPROCS to demonstrate contention impact
 func ContentionStrategyTestMatrixConfig() StrategyTestMatrixConfig {
 	return StrategyTestMatrixConfig{
-		Strategies:  AllStrategies,
-		GOMAXPROCS:  []int{1, 2, 4, 0},     // Test with limited and default parallelism
-		Producers:   []int{8, 16},          // Higher producer counts = more contention
-		Rates:       []float64{50, 100},    // Higher rates = more pressure
-		PacketSize:  1450,
-		Frequency:   10,
-		Duration:    5 * time.Second,
-		BTreeSize:   2000,
+		Strategies: AllStrategies,
+		GOMAXPROCS: []int{1, 2, 4, 0},  // Test with limited and default parallelism
+		Producers:  []int{8, 16},       // Higher producer counts = more contention
+		Rates:      []float64{50, 100}, // Higher rates = more pressure
+		PacketSize: 1450,
+		Frequency:  10,
+		Duration:   5 * time.Second,
+		BTreeSize:  2000,
 	}
 }
 
 // QuickStrategyTestMatrixConfig returns minimal config for quick validation
 func QuickStrategyTestMatrixConfig() StrategyTestMatrixConfig {
 	return StrategyTestMatrixConfig{
-		Strategies:  []string{"SleepBackoff", "NextShard", "SpinThenYield"},
-		GOMAXPROCS:  []int{0},
-		Producers:   []int{4},
-		Rates:       []float64{10},
-		PacketSize:  1450,
-		Frequency:   10,
-		Duration:    3 * time.Second,
-		BTreeSize:   2000,
+		Strategies: []string{"SleepBackoff", "NextShard", "SpinThenYield"},
+		GOMAXPROCS: []int{0},
+		Producers:  []int{4},
+		Rates:      []float64{10},
+		PacketSize: 1450,
+		Frequency:  10,
+		Duration:   3 * time.Second,
+		BTreeSize:  2000,
 	}
 }
 
 // HighThroughputStrategyTestConfig returns config for throughput-focused testing
 func HighThroughputStrategyTestConfig() StrategyTestMatrixConfig {
 	return StrategyTestMatrixConfig{
-		Strategies:  AllStrategies,
-		GOMAXPROCS:  []int{0},              // Default (all cores)
-		Producers:   []int{8, 16, 32},      // Many producers
-		Rates:       []float64{100, 200},   // High rates
-		PacketSize:  1450,
-		Frequency:   5,                     // Fast consumer
-		Duration:    10 * time.Second,
-		BTreeSize:   4000,
+		Strategies: AllStrategies,
+		GOMAXPROCS: []int{0},            // Default (all cores)
+		Producers:  []int{8, 16, 32},    // Many producers
+		Rates:      []float64{100, 200}, // High rates
+		PacketSize: 1450,
+		Frequency:  5, // Fast consumer
+		Duration:   10 * time.Second,
+		BTreeSize:  4000,
 	}
 }
 
 // GenerateStrategyTestCases generates test cases for strategy comparison
 func GenerateStrategyTestCases(cfg StrategyTestMatrixConfig) []TestCase {
-	var tests []TestCase
+	tests := make([]TestCase, 0, len(cfg.Rates)*len(cfg.Producers)*len(cfg.GOMAXPROCS)*len(cfg.Strategies))
 	id := 1
 
 	for _, strategy := range cfg.Strategies {
@@ -499,4 +503,3 @@ func init() {
 	PredefinedTestSets["strategy-contention"] = GenerateStrategyTestCases(ContentionStrategyTestMatrixConfig())
 	PredefinedTestSets["strategy-throughput"] = GenerateStrategyTestCases(HighThroughputStrategyTestConfig())
 }
-

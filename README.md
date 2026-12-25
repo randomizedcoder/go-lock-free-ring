@@ -15,7 +15,7 @@ A high-performance, lock-free, sharded MPSC (Multi-Producer, Single-Consumer) ri
 - **7 configurable retry strategies** for different load scenarios
 - **AutoAdaptive mode**: automatically switches between high-throughput Yield and CPU-friendly Sleep
 - Zero-allocation steady-state with `sync.Pool` integration
-- Tested up to 2300+ Mb/s sustained throughput ( Ryzen Threadripper PRO 3945W )
+- Tested up to 2300+ Mb/s sustained throughput (AMD Ryzen Threadripper PRO 3945WX)
 - Comprehensive benchmarks and profiling
 
 <img src="./go-lock-free-ring.png" alt="go-lock-free-ring" width="80%" height="80%"/>
@@ -107,16 +107,45 @@ make test-integration-profile-1gbps
 
 ### Performance at a Glance
 
-| Configuration | Throughput | Memory | Allocations | Ring Contention |
-|--------------|------------|--------|-------------|-----------------|
-| 4×50 Mb/s | 200 Mb/s | 3.49 MB | 4 objects | 0% |
-| 8×50 Mb/s | 400 Mb/s | 2.29 MB | 7 objects | 0% |
-| 8×100 Mb/s | 800 Mb/s | - | - | 0% |
-| 16×100 Mb/s | 1600 Mb/s | - | - | ~27% drop* |
+Re-measured on the reference machine (AMD Ryzen Threadripper PRO 3945WX, 12 cores / 24 threads, go 1.27.5) after the v1.0.5 close-out; reproduce with `make test-integration-standard`, `make test-integration-1gbps` or `-testset=highrate`.
 
-*System ceiling ~2300 Mb/s on 12-core Ryzen Threadripper. See [Retry Strategies](#retry-strategies) for load handling.
+**End-to-end** (integration harness, 1450-byte packets):
 
-See [documentation/performance.md](documentation/performance.md) for detailed profiling results.
+| Configuration | Offered | Achieved | Deviation | Dropped |
+|---|---|---|---|---|
+| 4×50 Mb/s | 200 Mb/s | 200.01 Mb/s | +0.00% | 0% |
+| 8×50 Mb/s | 400 Mb/s | 399.99 Mb/s | −0.00% | 0% |
+| 8×100 Mb/s | 800 Mb/s | 799.97 Mb/s | −0.00% | 0% |
+| 16×100 Mb/s (default consumer) | 1600 Mb/s | 1159.87 Mb/s | −27.51% | 0–2% |
+| 16×125 Mb/s (16 shards, 5ms consumer) | 2000 Mb/s | 2000.40 Mb/s | +0.02% | 0% |
+| 16×200 Mb/s (16 shards, 5ms consumer) | 3200 Mb/s | ~2300 Mb/s | ~−28% | ~28% |
+
+While the offered load stays under the consumer's drain rate, throughput is
+exact and nothing drops. The consumer drains `ReadBatch(1000)` per wake, so
+the sustained ceiling is 1,000 packets × wake frequency — ~1160 Mb/s at the
+default 10ms cadence, ~2320 Mb/s at 5ms. Above it, producers back off and
+finally drop as `maxBackoffs` is exhausted (the 16×200 row: 3200 offered
+vs ~2320 drainable). The ceiling is strategy-independent: SleepBackoff /
+SpinThenYield / Hybrid measured 2284 / 2319 / 2304 Mb/s at 16×200 — see
+[Retry Strategies](#retry-strategies) and
+[STRATEGY-TEST-ANALYSIS](documentation/STRATEGY-TEST-ANALYSIS.md).
+
+**Per-operation** (v2 generic core — paired `Write`+`TryRead`, 1 MiB ring /
+8 shards, `make bench-v2`; 10-run means, ±8–19% on this machine):
+
+| Instantiation | ns/op | B/op | allocs/op |
+|---|---|---|---|
+| `Ring[uint64]` | 20 | 0 | 0 |
+| `Ring[any]` with `uint64` | 36 | 9 | 0 |
+| `Ring[*packet]` / `Ring[any]` with `*packet` | 79 | 17 | 1 (the payload) |
+
+`Ring[any]` **is** the v1 core — measured at parity (+0.8%, all p ≥ 0.64).
+Typed value payloads are the headline: no boxing, ~44% faster, zero
+allocations. Full methodology (30-process interleaved paired medians, where
+`Ring[*packet]` measures −11% vs `Ring[any]`):
+[documentation/api-decisions.md](documentation/api-decisions.md).
+
+See [documentation/performance.md](documentation/performance.md) for heap profiles (steady-state: 4–7 objects per sustained run) and detailed profiling results.
 
 ---
 
@@ -335,7 +364,7 @@ Based on testing at various throughput levels (see `documentation/STRATEGY-TEST-
 | 800-1600 Mb/s | Minor differences emerge |
 | > 1600 Mb/s | `SleepBackoff`/`AdaptiveBackoff` best, `NextShard` worst |
 
-**System ceiling**: On a 12-core Ryzen Threadripper, maximum sustainable throughput was ~2300 Mb/s regardless of strategy. This ceiling is determined by CPU scheduling, memory bandwidth, and consumer drain rate - not the retry strategy.
+**System ceiling**: On a 12-core Ryzen Threadripper, maximum sustainable throughput was ~2300 Mb/s regardless of strategy. That ceiling is the consumer's drain rate — `ReadBatch(1000)` per wake × 200 wakes/s at the 5ms cadence (see [Performance at a Glance](#performance-at-a-glance)) — not the retry strategy.
 
 #### Using Strategies
 

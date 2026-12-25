@@ -32,11 +32,11 @@ Based on performance analysis (see `STRATEGY-TEST-ANALYSIS.md`):
 
 | Scenario | Recommended Strategy | Reason |
 |----------|---------------------|--------|
-| **General use** | SleepBackoff (default) | Most robust, best overall performance |
-| **High load (>800 Mb/s)** | SleepBackoff or AdaptiveBackoff | Best throughput under pressure |
+| **General use** | SleepBackoff (default) | Robust; all strategies identical below the drain ceiling |
+| **High load (>1600 Mb/s)** | Any except SpinThenYield | All hit the same consumer-drain ceiling (~2320 Mb/s, 0 drops) |
 | **Low load, latency-sensitive** | SpinThenYield | Lowest latency when not saturated |
 | **Uneven shard distribution** | NextShard | Finds available space faster |
-| **Avoid under extreme load** | NextShard | Significantly worse when all shards saturated |
+| **Avoid above ~16 producers** | SpinThenYield | Spinner threads starve producers (78–90% drops at 32 producers) |
 
 ### Running Strategy Tests
 

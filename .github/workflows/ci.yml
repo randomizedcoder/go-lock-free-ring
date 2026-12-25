@@ -24,8 +24,13 @@
 name: CI
 
 on:
-  push:
+  # PRs run the full matrix; a push to main runs it once more as
+  # post-merge confirmation. (A bare `on: [push, pull_request]` runs every
+  # job twice per PR — once for the push, once for the PR event — doubling
+  # both runner minutes and the exposure of the timing-sensitive checks.)
   pull_request:
+  push:
+    branches: [main]
 
 jobs:
   go:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"math"
+	"sort"
 	"testing"
 	"time"
 
@@ -70,6 +71,16 @@ func TestDataGeneratorRateAccuracy(t *testing.T) {
 
 // TestDataGeneratorSmoothness measures inter-packet timing variance.
 // Low variance indicates smooth, consistent traffic.
+//
+// The statistics are deliberately outlier-robust. On a shared CI runner,
+// scheduler stalls inject a few huge intervals into the sample that say
+// nothing about the generator — observed live: GitHub runner CV of 180%
+// while the mean interval was within 0.2% of expected (the RateAccuracy
+// tests passed in the same run). Such stalls are sparse top-end outliers,
+// so after a warm-up discard the CV is computed over the middle 90% of
+// intervals. Genuine pacing regressions (token-bucket refill bursts, a
+// lost sleep) spread the whole distribution — many fast *and* many slow
+// intervals — and still trip the bound.
 func TestDataGeneratorSmoothness(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping smoothness test in short mode")
@@ -81,11 +92,13 @@ func TestDataGeneratorSmoothness(t *testing.T) {
 	gen := NewDataGenerator(ctx, 10_000_000, 0) // 10 Mb/s = ~858 pkt/s
 	buf := make([]byte, 1456)
 
+	const warmup = 20 // first reads include generator init; discarded
+
 	var intervals []time.Duration
 	lastTime := time.Now()
 
-	// Collect 500 interval samples
-	for i := 0; i < 500; i++ {
+	// Collect 500 measured samples plus the warm-up.
+	for i := 0; i < 500+warmup; i++ {
 		_, err := gen.Read(buf)
 		if err != nil {
 			break
@@ -95,22 +108,32 @@ func TestDataGeneratorSmoothness(t *testing.T) {
 		lastTime = now
 	}
 
-	if len(intervals) < 100 {
-		t.Fatalf("Not enough samples: got %d, want >= 100", len(intervals))
+	if len(intervals) < warmup+100 {
+		t.Fatalf("Not enough samples: got %d, want >= %d", len(intervals), warmup+100)
 	}
+	intervals = intervals[warmup:]
 
-	// Calculate statistics
+	// Trim 5% off each tail: runner scheduler stalls (rare, huge) and
+	// timer-granularity floors (rare, tiny) drop out; broad pacing
+	// jitter stays in the sample.
+	sorted := make([]time.Duration, len(intervals))
+	copy(sorted, intervals)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	trim := len(sorted) / 20
+	kept := sorted[trim : len(sorted)-trim]
+
+	// Calculate statistics over the kept middle 90%.
 	var sum float64
-	for _, d := range intervals {
+	for _, d := range kept {
 		sum += float64(d)
 	}
-	mean := sum / float64(len(intervals))
+	mean := sum / float64(len(kept))
 
 	var variance float64
-	for _, d := range intervals {
+	for _, d := range kept {
 		variance += math.Pow(float64(d)-mean, 2)
 	}
-	stddev := math.Sqrt(variance / float64(len(intervals)))
+	stddev := math.Sqrt(variance / float64(len(kept)))
 
 	// Coefficient of variation (CV)
 	cv := stddev / mean * 100
@@ -119,7 +142,7 @@ func TestDataGeneratorSmoothness(t *testing.T) {
 	t.Logf("Expected interval: %v", expectedInterval)
 	t.Logf("Mean interval: %.2f µs", mean/1000)
 	t.Logf("Stddev: %.2f µs", stddev/1000)
-	t.Logf("CV (coefficient of variation): %.2f%%", cv)
+	t.Logf("CV (coefficient of variation, middle 90%% after warm-up): %.2f%%", cv)
 
 	// CV > 100% indicates very bursty traffic
 	if cv > 100 {

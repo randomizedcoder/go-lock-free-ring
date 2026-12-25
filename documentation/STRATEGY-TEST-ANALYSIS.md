@@ -135,8 +135,10 @@ The 2025-12-27 analysis listed five candidate bottlenecks. Measured:
 
 ## Future Work (diagnostic instrumentation)
 
-Still-valuable ideas from the original analysis, for anyone taking the
-next step: per-write latency percentiles (P99/max), CAS-failure and
-backoff counters per shard, consumer drain histograms (items per wake),
-and automatic pprof capture when a test degrades. The strategy comparison
-report (`-report`) already aggregates per-case throughput and drop rate.
+The design for the instrumentation ideas below — per-write latency
+percentiles, CAS-failure and backoff counters per shard, consumer drain
+histograms, automatic pprof capture, and the isolating test matrices — is
+specified in [DESIGN-DIAGNOSTIC-INSTRUMENTATION.md](DESIGN-DIAGNOSTIC-INSTRUMENTATION.md)
+(phases, APIs, overhead budgets, and acceptance criteria). The strategy
+comparison report (`-report`) already aggregates per-case throughput and
+drop rate.

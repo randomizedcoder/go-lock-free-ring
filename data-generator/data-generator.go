@@ -31,7 +31,7 @@ type DataGeneratorStats struct {
 // and reused for every Read() call, ensuring zero allocations in the
 // hot path.
 //
-// For high-rate traffic (>10k packets/sec), the generator uses a
+// For high-rate traffic (>500 packets/sec), the generator uses a
 // time-based pacing approach that calculates when each packet should
 // be sent based on its sequence number, avoiding timer allocation
 // overhead.
@@ -44,9 +44,9 @@ type DataGenerator struct {
 
 	// High-rate optimization: time-based pacing
 	highRateMode  bool
-	intervalNanos int64  // Expected interval between packets in nanoseconds
-	startTimeNano int64  // Start time in nanoseconds (for pacing calculation)
-	packetCount   uint64 // Non-atomic, only accessed from Read()
+	intervalNanos int64 // Expected interval between packets in nanoseconds
+	startTimeNano int64 // Start time in nanoseconds (for pacing calculation)
+	packetCount   int64 // Non-atomic, only accessed from Read()
 
 	// Statistics (atomic for thread safety)
 	packetsGenerated atomic.Uint64
@@ -83,10 +83,17 @@ func NewDataGenerator(ctx context.Context, bitrate uint64, payloadSize uint32) *
 	// Calculate interval between packets in nanoseconds
 	intervalNanos := int64(float64(time.Second) / packetsPerSec)
 
-	// For traffic where interval < 1ms (>1000 pkt/s), use time-based pacing
-	// This avoids the timer allocation overhead of rate.Limiter.Wait()
-	// At 50 Mb/s with 1456-byte packets: 4293 pkt/s = 233µs interval
-	highRateMode := packetsPerSec > 1000
+	// For traffic where interval < 2ms (>500 pkt/s), use time-based pacing.
+	// rate.Limiter.Wait's timer wake-ups are never early, and late by the OS
+	// timer quantum — worse under CPU load. The consumer-side wait grows to
+	// interval + quantum each cycle, a systematic deficit of quantum/interval.
+	// At the 500 pkt/s threshold that is < 3%; at 10 Mbps (859 pkt/s, 1.16ms
+	// interval) it measured ~5% under a parallel-build CI check — the 10Mbps_5sec
+	// accuracy test failed at 9.5 Mb/s. Absolute-target pacing absorbs the
+	// drift by construction (the 75 Mb/s case measures 75.00 Mb/s under load).
+	// Pacing is not used below 500 pkt/s: the busy-wait cost is fixed and the
+	// limiter is accurate at long intervals.
+	highRateMode := packetsPerSec > 500
 
 	// Create rate limiter with burst allowance (used for low-rate mode)
 	burstSize := 1
@@ -169,7 +176,7 @@ func (g *DataGenerator) Read(p []byte) (int, error) {
 func (g *DataGenerator) waitHighRate() error {
 	// Calculate when this packet should be sent
 	// Packet N should be sent at: startTime + N * interval
-	targetTime := g.startTimeNano + int64(g.packetCount)*g.intervalNanos
+	targetTime := g.startTimeNano + g.packetCount*g.intervalNanos
 	g.packetCount++
 
 	// If interval is > 1ms, we can use sleep for most of it

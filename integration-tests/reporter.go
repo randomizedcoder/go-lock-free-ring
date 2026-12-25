@@ -74,22 +74,35 @@ type ProfileEntryView struct {
 type HTMLReporter struct {
 	OutputDir string
 	Template  *template.Template
+	root      *os.Root // OutputDir opened as a contained root
+}
+
+// Close releases the reporter's output root.
+func (hr *HTMLReporter) Close() error {
+	return hr.root.Close()
 }
 
 // NewHTMLReporter creates a new HTML reporter
 func NewHTMLReporter(outputDir string) (*HTMLReporter, error) {
-	if err := os.MkdirAll(outputDir, 0755); err != nil {
+	if err := os.MkdirAll(outputDir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create output dir: %w", err)
+	}
+
+	root, err := os.OpenRoot(outputDir)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open report root: %w", err)
 	}
 
 	tmpl, err := template.New("report").Parse(reportTemplate)
 	if err != nil {
+		_ = root.Close()
 		return nil, fmt.Errorf("failed to parse template: %w", err)
 	}
 
 	return &HTMLReporter{
 		OutputDir: outputDir,
 		Template:  tmpl,
+		root:      root,
 	}, nil
 }
 
@@ -99,24 +112,22 @@ func (hr *HTMLReporter) GenerateReport(suiteResult *TestSuiteResult, profileAnal
 
 	// Generate filename with timestamp
 	filename := fmt.Sprintf("report-%s.html", time.Now().Format("20060102-150405"))
-	reportPath := filepath.Join(hr.OutputDir, filename)
 
-	f, err := os.Create(reportPath)
+	f, err := hr.root.Create(filename)
 	if err != nil {
 		return "", fmt.Errorf("failed to create report file: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	if err := hr.Template.Execute(f, data); err != nil {
 		return "", fmt.Errorf("failed to execute template: %w", err)
 	}
 
 	// Also create a "latest" symlink
-	latestPath := filepath.Join(hr.OutputDir, "report-latest.html")
-	os.Remove(latestPath) // Ignore error if doesn't exist
-	os.Symlink(filename, latestPath)
+	_ = hr.root.Remove("report-latest.html") // Ignore error if doesn't exist
+	_ = hr.root.Symlink(filename, "report-latest.html")
 
-	return reportPath, nil
+	return filepath.Join(hr.OutputDir, filename), nil
 }
 
 // buildReportData converts test results into the report view model
@@ -237,17 +248,17 @@ func GenerateSimpleReport(suiteResult *TestSuiteResult, profileAnalyses []Profil
 
 	if suiteResult != nil {
 		sb.WriteString("== Test Summary ==\n")
-		sb.WriteString(fmt.Sprintf("Total:   %d\n", suiteResult.TotalTests))
-		sb.WriteString(fmt.Sprintf("Passed:  %d\n", suiteResult.PassedTests))
-		sb.WriteString(fmt.Sprintf("Failed:  %d\n", suiteResult.FailedTests))
-		sb.WriteString(fmt.Sprintf("Pass Rate: %.1f%%\n", suiteResult.PassRate()))
-		sb.WriteString(fmt.Sprintf("Duration: %v\n\n", suiteResult.Duration.Round(time.Second)))
+		fmt.Fprintf(&sb, "Total:   %d\n", suiteResult.TotalTests)
+		fmt.Fprintf(&sb, "Passed:  %d\n", suiteResult.PassedTests)
+		fmt.Fprintf(&sb, "Failed:  %d\n", suiteResult.FailedTests)
+		fmt.Fprintf(&sb, "Pass Rate: %.1f%%\n", suiteResult.PassRate())
+		fmt.Fprintf(&sb, "Duration: %v\n\n", suiteResult.Duration.Round(time.Second))
 
 		// List failed tests
 		if len(suiteResult.FailedResults()) > 0 {
 			sb.WriteString("== Failed Tests ==\n")
 			for _, r := range suiteResult.FailedResults() {
-				sb.WriteString(fmt.Sprintf("- %s: %v\n", r.TestCase.ID, r.Error))
+				fmt.Fprintf(&sb, "- %s: %v\n", r.TestCase.ID, r.Error)
 			}
 			sb.WriteString("\n")
 		}
@@ -257,15 +268,15 @@ func GenerateSimpleReport(suiteResult *TestSuiteResult, profileAnalyses []Profil
 	if len(profileAnalyses) > 0 {
 		sb.WriteString("== Profile Analysis ==\n")
 		for _, pa := range profileAnalyses {
-			sb.WriteString(fmt.Sprintf("\n%s - %s:\n", pa.TestID, pa.ProfileType))
+			fmt.Fprintf(&sb, "\n%s - %s:\n", pa.TestID, pa.ProfileType)
 			if pa.Error != nil {
-				sb.WriteString(fmt.Sprintf("  Error: %v\n", pa.Error))
+				fmt.Fprintf(&sb, "  Error: %v\n", pa.Error)
 				continue
 			}
-			sb.WriteString(fmt.Sprintf("  Total: %s\n", pa.TotalSamples))
+			fmt.Fprintf(&sb, "  Total: %s\n", pa.TotalSamples)
 			for _, e := range pa.TopEntries {
-				sb.WriteString(fmt.Sprintf("  %d. %s: %s (%.1f%%)\n",
-					e.Rank, e.Function, e.Flat, e.FlatPct))
+				fmt.Fprintf(&sb, "  %d. %s: %s (%.1f%%)\n",
+					e.Rank, e.Function, e.Flat, e.FlatPct)
 			}
 		}
 		sb.WriteString("\n")
@@ -276,7 +287,7 @@ func GenerateSimpleReport(suiteResult *TestSuiteResult, profileAnalyses []Profil
 	if len(recs) > 0 {
 		sb.WriteString("== Recommendations ==\n")
 		for i, rec := range recs {
-			sb.WriteString(fmt.Sprintf("%d. %s\n", i+1, rec))
+			fmt.Fprintf(&sb, "%d. %s\n", i+1, rec)
 		}
 	}
 
@@ -675,4 +686,3 @@ const reportTemplate = `<!DOCTYPE html>
     </div>
 </body>
 </html>`
-

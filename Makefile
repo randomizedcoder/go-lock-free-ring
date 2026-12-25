@@ -5,6 +5,7 @@
 
 # Test targets
 .PHONY: test test-verbose test-race test-race-all test-race-stress test-coverage test-cmd test-datagen test-datagen-short
+.PHONY: test-v2 test-v2-race bench-v2
 .PHONY: test-integration test-integration-smoke test-integration-standard test-integration-full test-integration-unit
 .PHONY: test-integration-profile test-integration-profile-all test-integration-profile-200mbps test-integration-profile-400mbps test-integration-report
 .PHONY: test-strategy-quick test-strategy-standard test-strategy-contention test-strategy-throughput
@@ -17,6 +18,9 @@
 
 # Code quality targets
 .PHONY: lint vet fmt tidy check help
+
+# Nix targets (see nix/README.md)
+.PHONY: nix-shell nix-build nix-check nix-smoke nix-bench nix-fmt fuzz
 
 # Default target
 all: build
@@ -40,6 +44,21 @@ test-datagen:
 # Test data-generator in short mode (skips long-running rate tests)
 test-datagen-short:
 	go test -v -short -count=1 ./data-generator/
+
+# Test the v2 module (Ring[T] generics — see v2/README.md). `go -C` is
+# required: v2/ is a nested module, so the root module's ./... skips it.
+test-v2:
+	go -C v2 test -count=1 ./...
+
+# v2 under the race detector
+test-v2-race:
+	go -C v2 test -race -count=1 ./...
+
+# Typed-vs-any benchmark comparison in one process (P6.3 decision record:
+# documentation/api-decisions.md; Ring[any] ≈ v1 core, typed instantiations
+# skip the iface conversion and value boxing).
+bench-v2:
+	go -C v2 test -bench='GenericRing' -benchmem -benchtime=2s -run='^$$' ./...
 
 # Run integration tests (quick set - ~20s)
 # Note: ^TestIntegration$$ anchors to exact match, avoiding TestIntegrationSmoke etc.
@@ -121,14 +140,45 @@ test-strategy-throughput: build-cmd
 run-cmd: build-cmd
 	./bin/ring -duration=5s
 
+# Enter the pinned Nix development environment
+nix-shell:
+	nix develop
+
+# Build the ring binary hermetically with Nix
+nix-build:
+	nix build .#ring -L
+
+# Run every registered Nix check (unit, race, vet, lint, gofmt, integration)
+nix-check:
+	nix flake check -L
+
+# Run the 3s end-to-end smoke test via Nix
+nix-smoke:
+	nix build .#test-integration-smoke -L
+
+# Run fresh library benchmarks via Nix (BENCHTIME=… to override)
+nix-bench:
+	nix run .#bench
+
+# Format the Nix tree
+nix-fmt:
+	nix fmt
+
+# Fuzz every Go fuzz target for FUZZTIME each (default 10s; crashers land
+# in testdata/fuzz/). See nix/scripts/fuzz-all.bash for the other knobs.
+fuzz:
+	nix run .#fuzz-all
+
 # Run the example command with custom settings
 # Usage: make run-cmd-custom ARGS="-producers=8 -rate=50 -duration=10s"
 run-cmd-custom: build-cmd
 	./bin/ring $(ARGS)
 
-# Clean build artifacts
+# Clean build artifacts and local analysis outputs (all gitignored, so this
+# only touches the working tree)
 clean:
 	rm -rf bin/
+	rm -f *.test *.prof *.pprof coverage.out coverage.html mem.out
 	go clean ./...
 
 # Run all tests (ring library only)
@@ -229,6 +279,9 @@ help:
 	@echo "  test-cmd       - Run cmd/ring tests"
 	@echo "  test-datagen   - Run data-generator tests"
 	@echo "  test-datagen-short - Run data-generator tests (short mode)"
+	@echo "  test-v2        - Run v2 module tests (Ring[T] generics)"
+	@echo "  test-v2-race   - Run v2 tests under the race detector"
+	@echo "  bench-v2       - Typed-vs-any v2 benchmark comparison"
 	@echo "  test-integration - Run integration tests (quick set, ~20s)"
 	@echo "  test-integration-smoke - Run smoke test only (~3s)"
 	@echo "  test-integration-standard - Run standard test set (~100s)"
@@ -267,5 +320,14 @@ help:
 	@echo "  fmt            - Format code"
 	@echo "  tidy           - Tidy go modules"
 	@echo "  check          - Run fmt, vet, test, and bench-short"
+	@echo ""
+	@echo "Nix (hermetic, cached — see nix/README.md):"
+	@echo "  nix-shell      - Enter the pinned development environment"
+	@echo "  nix-build      - Build the ring binary with Nix"
+	@echo "  nix-check      - Run every registered Nix check"
+	@echo "  nix-smoke      - Run the end-to-end smoke test via Nix"
+	@echo "  nix-bench      - Run fresh library benchmarks via Nix"
+	@echo "  nix-fmt        - Format the Nix tree"
+	@echo "  fuzz           - Fuzz all fuzz targets (FUZZTIME=30s to override)"
 	@echo ""
 	@echo "  help           - Show this help"

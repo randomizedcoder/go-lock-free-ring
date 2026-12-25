@@ -1,6 +1,7 @@
 package ring
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -223,8 +224,8 @@ func TestWriterStrategies(t *testing.T) {
 	for _, strategy := range strategies {
 		t.Run(strategy.String(), func(t *testing.T) {
 			// Use large ring so single-shard strategies don't fill up
-			// 400 capacity with 4 shards = 100 per shard
-			ring, err := NewShardedRing(400, 4)
+			// 512 capacity with 4 shards = 128 per shard
+			ring, err := NewShardedRing(512, 4)
 			if err != nil {
 				t.Fatalf("NewShardedRing failed: %v", err)
 			}
@@ -285,7 +286,7 @@ func TestNextShardFallback(t *testing.T) {
 
 	// Verify shard 0 is full
 	if ring.Write(0, "overflow") {
-		t.Error("Shard 0 should be full")
+		t.Error("shard 0 should be full")
 	}
 
 	// Now use NextShard strategy - it should write to another shard
@@ -320,7 +321,7 @@ func TestWriterConcurrent(t *testing.T) {
 
 	for _, strategy := range strategies {
 		t.Run(strategy.String(), func(t *testing.T) {
-			ring, err := NewShardedRing(10000, 8)
+			ring, err := NewShardedRing(8192, 8)
 			if err != nil {
 				t.Fatalf("NewShardedRing failed: %v", err)
 			}
@@ -403,8 +404,8 @@ func TestWriterReset(t *testing.T) {
 	writer.Reset()
 
 	// State should be reset
-	if writer.state.backoffCount != 0 {
-		t.Errorf("backoffCount = %d after Reset, want 0", writer.state.backoffCount)
+	if writer.state.backoffCount.Load() != 0 {
+		t.Errorf("backoffCount = %d after Reset, want 0", writer.state.backoffCount.Load())
 	}
 	if writer.state.currentBackoff != config.BackoffDuration {
 		t.Errorf("currentBackoff = %v after Reset, want %v", writer.state.currentBackoff, config.BackoffDuration)
@@ -488,4 +489,204 @@ func TestConfigPresets(t *testing.T) {
 	}
 }
 
+// =============================================================================
+// WriteWithBackoffContext Tests (P6.2)
+// =============================================================================
 
+// TestWriteWithBackoffContext_FailFast covers the contract that a context
+// already done at call time fails fast: false without a single write attempt.
+func TestWriteWithBackoffContext_FailFast(t *testing.T) {
+	ring, err := NewShardedRing(64, 4)
+	if err != nil {
+		t.Fatalf("NewShardedRing failed: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // already canceled
+
+	if ring.WriteWithBackoffContext(ctx, 0, "value", DefaultWriteConfig()) {
+		t.Error("WriteWithBackoffContext should fail fast on an already-canceled context")
+	}
+
+	// Fail fast means fail WITHOUT attempting: the ring must still be empty.
+	if _, ok := ring.TryRead(); ok {
+		t.Error("canceled write must not have written anything")
+	}
+	if got := ring.Len(); got != 0 {
+		t.Errorf("Len() = %d, want 0 after fail-fast cancel", got)
+	}
+}
+
+// TestWriteWithBackoffContext_AllStrategies verifies the canceled() check
+// exists in every strategy's backoff loop: each strategy must bail out on a
+// canceled context instead of spinning or sleeping.
+func TestWriteWithBackoffContext_AllStrategies(t *testing.T) {
+	strategies := []RetryStrategy{
+		SleepBackoff, NextShard, RandomShard, AdaptiveBackoff,
+		SpinThenYield, Hybrid, AutoAdaptive,
+	}
+
+	for _, strategy := range strategies {
+		t.Run(strategy.String(), func(t *testing.T) {
+			ring, err := NewShardedRing(64, 4) // 16 per shard
+			if err != nil {
+				t.Fatalf("NewShardedRing failed: %v", err)
+			}
+
+			// Fill the shard so the write has to back off.
+			for i := 0; i < 16; i++ {
+				if !ring.Write(0, i) {
+					t.Fatalf("fill write %d failed", i)
+				}
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			config := WriteConfig{
+				Strategy:        strategy,
+				MaxRetries:      2,
+				BackoffDuration: time.Microsecond,
+				MaxBackoffs:     0, // unlimited: without the ctx check this would never return
+			}
+
+			done := make(chan bool, 1)
+			go func() {
+				done <- ring.WriteWithBackoffContext(ctx, 0, "blocked", config)
+			}()
+
+			select {
+			case ok := <-done:
+				if ok {
+					t.Error("write on canceled context should return false")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatalf("%s did not observe cancellation (check missing from its backoff loop?)", strategy)
+			}
+		})
+	}
+}
+
+// TestWriteWithBackoffContext_Unblocks verifies the motivating case: a
+// persistently full ring with MaxBackoffs: 0 (which WriteWithBackoff would
+// block on forever by design) becomes escapable via context cancellation.
+func TestWriteWithBackoffContext_Unblocks(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing-sensitive under parallel load")
+	}
+
+	ring, err := NewShardedRing(16, 1) // single 16-slot shard
+	if err != nil {
+		t.Fatalf("NewShardedRing failed: %v", err)
+	}
+	for i := 0; i < 16; i++ {
+		if !ring.Write(0, i) {
+			t.Fatalf("fill write %d failed", i)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	config := WriteConfig{
+		Strategy:    SpinThenYield, // never sleeps: only the ctx check can end it
+		MaxRetries:  4,
+		MaxBackoffs: 0,
+	}
+
+	done := make(chan bool, 1)
+	go func() {
+		done <- ring.WriteWithBackoffContext(ctx, 0, "blocked", config)
+	}()
+
+	// Let the writer spin for a moment, then cancel.
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+
+	select {
+	case ok := <-done:
+		if ok {
+			t.Error("write should report failure after cancellation")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("WriteWithBackoffContext did not return after cancel()")
+	}
+
+	// The blocked value must not have been written.
+	for {
+		v, ok := ring.TryRead()
+		if !ok {
+			break
+		}
+		if v == "blocked" {
+			t.Error("canceled write leaked a value into the ring")
+		}
+	}
+}
+
+// TestWriteWithBackoffContext_NilAndBackground verifies the degenerate
+// contexts: nil is treated as Background, and Background (Done() == nil)
+// behaves like plain WriteWithBackoff.
+func TestWriteWithBackoffContext_NilAndBackground(t *testing.T) {
+	ring, err := NewShardedRing(64, 4)
+	if err != nil {
+		t.Fatalf("NewShardedRing failed: %v", err)
+	}
+
+	config := WriteConfig{MaxRetries: 4, BackoffDuration: time.Microsecond}
+
+	if !ring.WriteWithBackoffContext(nil, 0, "nil ctx", config) { //nolint:staticcheck // nil ctx is the case under test
+		t.Error("nil ctx should be treated as Background and succeed")
+	}
+	if !ring.WriteWithBackoffContext(context.Background(), 0, "background", config) {
+		t.Error("Background ctx should behave like WriteWithBackoff and succeed")
+	}
+
+	count := 0
+	for {
+		if _, ok := ring.TryRead(); !ok {
+			break
+		}
+		count++
+	}
+	if count != 2 {
+		t.Errorf("drained %d items, want 2", count)
+	}
+}
+
+// TestWriteWithBackoffContext_TimeoutBudget covers the timeout shape: the
+// write keeps retrying while the budget lasts and gives up when it expires,
+// then succeeds once the consumer catches up.
+func TestWriteWithBackoffContext_TimeoutBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing-sensitive under parallel load")
+	}
+
+	ring, err := NewShardedRing(16, 1)
+	if err != nil {
+		t.Fatalf("NewShardedRing failed: %v", err)
+	}
+	for i := 0; i < 16; i++ {
+		if !ring.Write(0, i) {
+			t.Fatalf("fill write %d failed", i)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	if ring.WriteWithBackoffContext(ctx, 0, "blocked", WriteConfig{}) {
+		t.Error("write should time out on a persistently full ring")
+	}
+	elapsed := time.Since(start)
+	if elapsed < 25*time.Millisecond {
+		t.Errorf("gave up after %v, want >= the ~30ms budget (fail-fast bug?)", elapsed)
+	}
+
+	// Drain and retry: must succeed now.
+	for i := 0; i < 8; i++ {
+		ring.TryRead()
+	}
+	if !ring.WriteWithBackoffContext(context.Background(), 0, "after drain", WriteConfig{}) {
+		t.Error("write should succeed once the ring has space")
+	}
+}

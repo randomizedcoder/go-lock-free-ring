@@ -1,7 +1,6 @@
 package ring
 
 import (
-	"math/rand"
 	"runtime"
 	"time"
 )
@@ -10,24 +9,37 @@ import (
 // Strategy Implementations
 // =============================================================================
 
+// onSuccess ends the current backoff episode: MaxBackoffs is a per-episode
+// budget, not a lifetime budget (P1.1: backoffCount used to survive successful
+// writes, so a long-lived Writer that had accumulated MaxBackoffs total backoff
+// cycles could never wait again — fuzz_test.go FuzzWriterStrategies).
+func (state *writerState) onSuccess(config *WriteConfig) {
+	state.backoffCount.Store(0)
+	state.currentBackoff = config.BackoffDuration
+}
+
 // writeWithSleepBackoff implements the SleepBackoff strategy (default behavior)
 // Retry same shard, then sleep for fixed duration
 func writeWithSleepBackoff(r *ShardedRing, producerID uint64, value any, config *WriteConfig, state *writerState) bool {
 	shard := r.selectShard(producerID)
 
 	for {
+		if state.canceled() {
+			return false
+		}
 		// Try MaxRetries times before sleeping
 		for retry := 0; retry < config.MaxRetries; retry++ {
 			if shard.write(value) {
+				state.onSuccess(config)
 				return true
 			}
 		}
 
 		// All retries failed, backoff
-		state.backoffCount++
+		state.backoffCount.Add(1)
 
 		// Check if we've exceeded max backoffs (if limit is set)
-		if config.MaxBackoffs > 0 && state.backoffCount >= config.MaxBackoffs {
+		if config.MaxBackoffs > 0 && int(state.backoffCount.Load()) >= config.MaxBackoffs {
 			return false
 		}
 
@@ -42,6 +54,9 @@ func writeWithNextShard(r *ShardedRing, producerID uint64, value any, config *Wr
 	startShard := producerID & r.mask
 
 	for {
+		if state.canceled() {
+			return false
+		}
 		// Try all shards in round-robin order
 		for shardOffset := uint64(0); shardOffset < r.numShards; shardOffset++ {
 			shardIdx := (startShard + shardOffset) & r.mask
@@ -50,15 +65,16 @@ func writeWithNextShard(r *ShardedRing, producerID uint64, value any, config *Wr
 			// Try this shard MaxRetries times
 			for retry := 0; retry < config.MaxRetries; retry++ {
 				if shard.write(value) {
+					state.onSuccess(config)
 					return true
 				}
 			}
 		}
 
 		// All shards tried and failed - backoff
-		state.backoffCount++
+		state.backoffCount.Add(1)
 
-		if config.MaxBackoffs > 0 && state.backoffCount >= config.MaxBackoffs {
+		if config.MaxBackoffs > 0 && int(state.backoffCount.Load()) >= config.MaxBackoffs {
 			return false
 		}
 
@@ -72,17 +88,21 @@ func writeWithRandomShard(r *ShardedRing, producerID uint64, value any, config *
 	affinityShard := producerID & r.mask
 
 	for {
+		if state.canceled() {
+			return false
+		}
 		// First try the affinity shard
 		shard := r.shards[affinityShard]
 		for retry := 0; retry < config.MaxRetries; retry++ {
 			if shard.write(value) {
+				state.onSuccess(config)
 				return true
 			}
 		}
 
 		// Try random shards
 		for attempt := uint64(0); attempt < r.numShards-1; attempt++ {
-			randomIdx := uint64(rand.Int63()) & r.mask
+			randomIdx := nextRandom() & r.mask
 			if randomIdx == affinityShard {
 				randomIdx = (randomIdx + 1) & r.mask
 			}
@@ -90,14 +110,15 @@ func writeWithRandomShard(r *ShardedRing, producerID uint64, value any, config *
 			shard := r.shards[randomIdx]
 			for retry := 0; retry < config.MaxRetries; retry++ {
 				if shard.write(value) {
+					state.onSuccess(config)
 					return true
 				}
 			}
 		}
 
 		// All attempts failed
-		state.backoffCount++
-		if config.MaxBackoffs > 0 && state.backoffCount >= config.MaxBackoffs {
+		state.backoffCount.Add(1)
+		if config.MaxBackoffs > 0 && int(state.backoffCount.Load()) >= config.MaxBackoffs {
 			return false
 		}
 		time.Sleep(config.BackoffDuration)
@@ -122,19 +143,23 @@ func writeWithAdaptiveBackoff(r *ShardedRing, producerID uint64, value any, conf
 	}
 
 	for {
+		if state.canceled() {
+			return false
+		}
 		for retry := 0; retry < config.MaxRetries; retry++ {
 			if shard.write(value) {
+				state.onSuccess(config)
 				return true
 			}
 		}
 
-		state.backoffCount++
-		if config.MaxBackoffs > 0 && state.backoffCount >= config.MaxBackoffs {
+		state.backoffCount.Add(1)
+		if config.MaxBackoffs > 0 && int(state.backoffCount.Load()) >= config.MaxBackoffs {
 			return false
 		}
 
 		// Add jitter: 75-125% of current backoff
-		jitter := 0.75 + rand.Float64()*0.5
+		jitter := nextJitter()
 		sleepDuration := time.Duration(float64(state.currentBackoff) * jitter)
 		time.Sleep(sleepDuration)
 
@@ -152,14 +177,18 @@ func writeWithSpinYield(r *ShardedRing, producerID uint64, value any, config *Wr
 	shard := r.selectShard(producerID)
 
 	for {
+		if state.canceled() {
+			return false
+		}
 		for retry := 0; retry < config.MaxRetries; retry++ {
 			if shard.write(value) {
+				state.onSuccess(config)
 				return true
 			}
 		}
 
-		state.backoffCount++
-		if config.MaxBackoffs > 0 && state.backoffCount >= config.MaxBackoffs {
+		state.backoffCount.Add(1)
+		if config.MaxBackoffs > 0 && int(state.backoffCount.Load()) >= config.MaxBackoffs {
 			return false
 		}
 
@@ -186,6 +215,9 @@ func writeWithHybrid(r *ShardedRing, producerID uint64, value any, config *Write
 	}
 
 	for {
+		if state.canceled() {
+			return false
+		}
 		// Phase 1: Try all shards (NextShard strategy)
 		for shardOffset := uint64(0); shardOffset < r.numShards; shardOffset++ {
 			shardIdx := (startShard + shardOffset) & r.mask
@@ -193,19 +225,20 @@ func writeWithHybrid(r *ShardedRing, producerID uint64, value any, config *Write
 
 			for retry := 0; retry < config.MaxRetries; retry++ {
 				if shard.write(value) {
+					state.onSuccess(config)
 					return true
 				}
 			}
 		}
 
 		// Phase 2: Adaptive backoff
-		state.backoffCount++
-		if config.MaxBackoffs > 0 && state.backoffCount >= config.MaxBackoffs {
+		state.backoffCount.Add(1)
+		if config.MaxBackoffs > 0 && int(state.backoffCount.Load()) >= config.MaxBackoffs {
 			return false
 		}
 
 		// Add jitter: 75-125% of current backoff
-		jitter := 0.75 + rand.Float64()*0.5
+		jitter := nextJitter()
 		sleepDuration := time.Duration(float64(state.currentBackoff) * jitter)
 		time.Sleep(sleepDuration)
 
@@ -262,6 +295,9 @@ func writeWithAutoAdaptive(r *ShardedRing, producerID uint64, value any, config 
 	}
 
 	for {
+		if state.canceled() {
+			return false
+		}
 		// Try MaxRetries times
 		for retry := 0; retry < config.MaxRetries; retry++ {
 			if shard.write(value) {
@@ -270,13 +306,14 @@ func writeWithAutoAdaptive(r *ShardedRing, producerID uint64, value any, config 
 				state.idleIterations = 0
 				state.warmupRemaining = warmupIterations
 				state.adaptiveMode = AdaptiveModeYield
+				state.onSuccess(config) // end the backoff episode too (P1.1)
 				return true
 			}
 		}
 
 		// Failed to write - backoff based on current mode
-		state.backoffCount++
-		if config.MaxBackoffs > 0 && state.backoffCount >= config.MaxBackoffs {
+		state.backoffCount.Add(1)
+		if config.MaxBackoffs > 0 && int(state.backoffCount.Load()) >= config.MaxBackoffs {
 			return false
 		}
 

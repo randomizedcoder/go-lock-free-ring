@@ -1,6 +1,7 @@
 package ring
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,6 +11,52 @@ import (
 // =============================================================================
 // Strategy Benchmarks
 // =============================================================================
+
+// drainN removes n items from the ring so writers always have room — the
+// periodic-drain pattern every serial writer benchmark needs.
+func drainN(ring *ShardedRing, n int) {
+	for j := 0; j < n; j++ {
+		ring.TryRead()
+	}
+}
+
+// benchmarkSerialWrite runs the canonical serial writer-benchmark body:
+// write once per iteration and drain 100 items every 100 writes so the
+// ring never fills. write is called directly per iteration.
+func benchmarkSerialWrite(b *testing.B, ring *ShardedRing, write func(i int)) {
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		write(i)
+		if i%100 == 99 {
+			drainN(ring, 100)
+		}
+	}
+}
+
+// benchmarkParallelProducers runs the canonical concurrent-producer body:
+// each goroutine writes to its producer-ID shard, draining 100 items every
+// 1000 writes so the ring never fills.
+func benchmarkParallelProducers(b *testing.B, shards uint64) {
+	ring, _ := NewShardedRing(8388608, shards)
+
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	var producerCounter atomic.Uint64
+
+	b.RunParallel(func(pb *testing.PB) {
+		producerID := producerCounter.Add(1) - 1
+		i := 0
+		for pb.Next() {
+			ring.Write(producerID, i)
+			i++
+			if i%1000 == 0 {
+				drainN(ring, 100)
+			}
+		}
+	})
+}
 
 // BenchmarkWriterStrategy benchmarks each strategy
 func BenchmarkWriterStrategy(b *testing.B) {
@@ -23,7 +70,7 @@ func BenchmarkWriterStrategy(b *testing.B) {
 
 	for _, strategy := range strategies {
 		b.Run(strategy.String(), func(b *testing.B) {
-			ring, _ := NewShardedRing(1000000, 8)
+			ring, _ := NewShardedRing(1048576, 8)
 			config := WriteConfig{
 				Strategy:        strategy,
 				MaxRetries:      10,
@@ -31,18 +78,7 @@ func BenchmarkWriterStrategy(b *testing.B) {
 			}
 			writer := NewWriter(ring, 0, config)
 
-			b.ResetTimer()
-			b.ReportAllocs()
-
-			for i := 0; i < b.N; i++ {
-				writer.Write(i)
-				// Drain frequently to prevent filling (every 100 writes)
-				if i%100 == 99 {
-					for j := 0; j < 100; j++ {
-						ring.TryRead()
-					}
-				}
-			}
+			benchmarkSerialWrite(b, ring, func(i int) { writer.Write(i) })
 		})
 	}
 }
@@ -50,7 +86,7 @@ func BenchmarkWriterStrategy(b *testing.B) {
 // BenchmarkWriterVsWriteWithBackoff compares Writer to WriteWithBackoff
 func BenchmarkWriterVsWriteWithBackoff(b *testing.B) {
 	b.Run("WriteWithBackoff", func(b *testing.B) {
-		ring, _ := NewShardedRing(1000000, 8)
+		ring, _ := NewShardedRing(1048576, 8)
 		config := WriteConfig{
 			MaxRetries:      10,
 			BackoffDuration: 100 * time.Microsecond,
@@ -70,7 +106,7 @@ func BenchmarkWriterVsWriteWithBackoff(b *testing.B) {
 	})
 
 	b.Run("Writer_SleepBackoff", func(b *testing.B) {
-		ring, _ := NewShardedRing(1000000, 8)
+		ring, _ := NewShardedRing(1048576, 8)
 		config := WriteConfig{
 			Strategy:        SleepBackoff,
 			MaxRetries:      10,
@@ -90,6 +126,27 @@ func BenchmarkWriterVsWriteWithBackoff(b *testing.B) {
 			}
 		}
 	})
+
+	b.Run("WriteWithBackoffContext", func(b *testing.B) {
+		ring, _ := NewShardedRing(1048576, 8)
+		config := WriteConfig{
+			MaxRetries:      10,
+			BackoffDuration: 100 * time.Microsecond,
+		}
+		ctx := context.Background()
+
+		b.ResetTimer()
+		b.ReportAllocs()
+
+		for i := 0; i < b.N; i++ {
+			ring.WriteWithBackoffContext(ctx, 0, i, config)
+			if i%100 == 99 {
+				for j := 0; j < 100; j++ {
+					ring.TryRead()
+				}
+			}
+		}
+	})
 }
 
 // =============================================================================
@@ -98,7 +155,7 @@ func BenchmarkWriterVsWriteWithBackoff(b *testing.B) {
 
 // BenchmarkWrite benchmarks single-threaded write performance
 func BenchmarkWrite(b *testing.B) {
-	ring, _ := NewShardedRing(1000000, 8)
+	ring, _ := NewShardedRing(1048576, 8)
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -116,7 +173,7 @@ func BenchmarkWrite(b *testing.B) {
 
 // BenchmarkTryRead benchmarks single-threaded read performance
 func BenchmarkTryRead(b *testing.B) {
-	ring, _ := NewShardedRing(1000000, 8)
+	ring, _ := NewShardedRing(1048576, 8)
 
 	// Pre-fill ring
 	for i := 0; i < 500000; i++ {
@@ -150,7 +207,7 @@ func BenchmarkReadBatch(b *testing.B) {
 }
 
 func benchmarkReadBatchSize(b *testing.B, batchSize int) {
-	ring, _ := NewShardedRing(1000000, 8)
+	ring, _ := NewShardedRing(1048576, 8)
 
 	// Pre-fill ring
 	for i := 0; i < 500000; i++ {
@@ -185,7 +242,7 @@ func BenchmarkReadBatchIntoPool(b *testing.B) {
 }
 
 func benchmarkReadBatchIntoPoolSize(b *testing.B, batchSize int) {
-	ring, _ := NewShardedRing(1000000, 8)
+	ring, _ := NewShardedRing(1048576, 8)
 
 	// Use pointer type to avoid int->any boxing allocations
 	type item struct{ val int }
@@ -201,10 +258,13 @@ func benchmarkReadBatchIntoPoolSize(b *testing.B, batchSize int) {
 		ring.Write(uint64(i), items[i])
 	}
 
-	// Create pool for batch slices
+	// Pool for batch slices. Pools *[]any rather than []any: pointer-like
+	// pool arguments avoid the interface-boxing allocation staticcheck SA6002
+	// warns about, so this is the pattern the benchmark should measure.
 	pool := sync.Pool{
 		New: func() any {
-			return make([]any, 0, batchSize)
+			buf := make([]any, 0, batchSize)
+			return &buf
 		},
 	}
 
@@ -213,7 +273,8 @@ func benchmarkReadBatchIntoPoolSize(b *testing.B, batchSize int) {
 
 	for i := 0; i < b.N; i++ {
 		// Get buffer from pool
-		buf := pool.Get().([]any)
+		bufp := pool.Get().(*[]any)
+		buf := *bufp
 
 		// Read into pooled buffer
 		buf = ring.ReadBatchInto(buf, batchSize)
@@ -226,7 +287,8 @@ func benchmarkReadBatchIntoPoolSize(b *testing.B, batchSize int) {
 		}
 
 		// Return buffer to pool
-		pool.Put(buf[:0])
+		*bufp = buf[:0]
+		pool.Put(bufp)
 	}
 }
 
@@ -247,7 +309,7 @@ func BenchmarkConcurrentWrite(b *testing.B) {
 }
 
 func benchmarkConcurrentWriteN(b *testing.B, numProducers int) {
-	ring, _ := NewShardedRing(10000000, 8)
+	ring, _ := NewShardedRing(8388608, 8)
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -271,7 +333,7 @@ func benchmarkConcurrentWriteN(b *testing.B, numProducers int) {
 
 // BenchmarkProducerConsumer benchmarks write-then-read cycle
 func BenchmarkProducerConsumer(b *testing.B) {
-	ring, _ := NewShardedRing(10000, 8)
+	ring, _ := NewShardedRing(8192, 8)
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -291,7 +353,7 @@ func BenchmarkProducerConsumer(b *testing.B) {
 
 // BenchmarkWriteContention benchmarks write contention with many producers on same shard
 func BenchmarkWriteContention(b *testing.B) {
-	ring, _ := NewShardedRing(10000000, 1) // Single shard = maximum contention
+	ring, _ := NewShardedRing(8388608, 1) // Single shard = maximum contention
 
 	b.ResetTimer()
 	b.ReportAllocs()
@@ -312,26 +374,7 @@ func BenchmarkWriteContention(b *testing.B) {
 
 // BenchmarkWriteNoContention benchmarks write with no contention (each goroutine has own shard)
 func BenchmarkWriteNoContention(b *testing.B) {
-	ring, _ := NewShardedRing(10000000, 64) // Many shards
-
-	b.ResetTimer()
-	b.ReportAllocs()
-
-	var producerCounter atomic.Uint64
-
-	b.RunParallel(func(pb *testing.PB) {
-		producerID := producerCounter.Add(1) - 1
-		i := 0
-		for pb.Next() {
-			ring.Write(producerID, i) // Each producer to own shard
-			i++
-			if i%1000 == 0 {
-				for j := 0; j < 100; j++ {
-					ring.TryRead()
-				}
-			}
-		}
-	})
+	benchmarkParallelProducers(b, 64) // Many shards
 }
 
 // BenchmarkShardCount benchmarks impact of shard count on performance
@@ -357,44 +400,14 @@ func BenchmarkShardCount(b *testing.B) {
 }
 
 func benchmarkShardCountN(b *testing.B, numShards uint64) {
-	ring, _ := NewShardedRing(1000000, numShards)
+	ring, _ := NewShardedRing(1048576, numShards)
 
-	b.ResetTimer()
-	b.ReportAllocs()
-
-	for i := 0; i < b.N; i++ {
-		ring.Write(uint64(i), i)
-		if i%100 == 99 {
-			for j := 0; j < 100; j++ {
-				ring.TryRead()
-			}
-		}
-	}
+	benchmarkSerialWrite(b, ring, func(i int) { ring.Write(uint64(i), i) })
 }
 
 // BenchmarkThroughput measures sustained throughput with concurrent producers
 func BenchmarkThroughput(b *testing.B) {
-	ring, _ := NewShardedRing(10000000, 8)
-
-	b.ResetTimer()
-	b.ReportAllocs()
-
-	var counter atomic.Uint64
-
-	b.RunParallel(func(pb *testing.PB) {
-		producerID := counter.Add(1) - 1
-		i := 0
-		for pb.Next() {
-			ring.Write(producerID, i)
-			i++
-			// Periodic drain to prevent filling
-			if i%1000 == 0 {
-				for j := 0; j < 100; j++ {
-					ring.TryRead()
-				}
-			}
-		}
-	})
+	benchmarkParallelProducers(b, 8)
 }
 
 // BenchmarkTryReadRotation benchmarks TryRead with rotating shard start.

@@ -1,0 +1,17 @@
+# statix.toml
+#
+# Configuration for `statix`, the Nix antipattern linter, wired into
+# `nix flake check` as the `test-statix` check (nix/tests/statix.nix).
+#
+# Policy matches the Go side: findings are fixed by rewriting the code, never
+# silenced per-site. There are no `# statix: ignore` comments in this tree,
+# and adding one should be treated as a review blocker. The list below is a
+# *linter-scope* decision — made once, in config, with a written reason —
+# which is a different thing from a suppression.
+
+# W20 `repeated_keys`: fires when one attrset assigns the same top-level key
+# more than once via dotted paths. This tree has no NixOS module definitions,
+# so nothing here needs it; the entry exists only so a future contributor
+# who hits W20 knows where the decision lives. Remove this comment if that
+# changes.
+disabled = []

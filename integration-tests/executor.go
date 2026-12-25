@@ -12,8 +12,15 @@ import (
 
 // Executor runs cmd/ring with test configurations
 type Executor struct {
-	BinaryPath string // Path to the cmd/ring binary
-	OutputDir  string // Directory for logs and profiles
+	BinaryPath string   // Path to the cmd/ring binary
+	OutputDir  string   // Directory for logs and profiles
+	root       *os.Root // OutputDir opened as a contained root: every write below is path-contained by the kernel
+}
+
+// Close releases the output-dir root. Not deferring this leaks one fd per
+// executor, which tests tolerate but shouldn't.
+func (e *Executor) Close() error {
+	return e.root.Close()
 }
 
 // NewExecutor creates a new test executor
@@ -24,20 +31,28 @@ func NewExecutor(binaryPath, outputDir string) (*Executor, error) {
 	}
 
 	// Create output directory
-	if err := os.MkdirAll(outputDir, 0755); err != nil {
+	if err := os.MkdirAll(outputDir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create output dir: %w", err)
 	}
 
 	// Create subdirectories
 	for _, subdir := range []string{"logs", "profiles"} {
-		if err := os.MkdirAll(filepath.Join(outputDir, subdir), 0755); err != nil {
+		if err := os.MkdirAll(filepath.Join(outputDir, subdir), 0750); err != nil {
 			return nil, fmt.Errorf("failed to create %s dir: %w", subdir, err)
 		}
+	}
+
+	// Confine all subsequent file operations to OutputDir (gosec G304/G306:
+	// paths below are names under this root, never absolute paths).
+	root, err := os.OpenRoot(outputDir)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open output root: %w", err)
 	}
 
 	return &Executor{
 		BinaryPath: binaryPath,
 		OutputDir:  outputDir,
+		root:       root,
 	}, nil
 }
 
@@ -112,6 +127,9 @@ func (e *Executor) Run(ctx context.Context, tc TestCase, profileMode string) (*E
 	cmdCtx, cancel := context.WithTimeout(ctx, tc.Duration+30*time.Second)
 	defer cancel()
 
+	// #nosec G204 -- args are assembled from code-defined TestCase configs
+	// in this file's callers, not from external input; the harness must exec
+	// the system under test.
 	cmd := exec.CommandContext(cmdCtx, e.BinaryPath, args...)
 
 	var stdout, stderr bytes.Buffer
@@ -135,7 +153,7 @@ func (e *Executor) Run(ctx context.Context, tc TestCase, profileMode string) (*E
 	}
 
 	// Save log file
-	logPath := filepath.Join(e.OutputDir, "logs", fmt.Sprintf("%s.log", tc.ID))
+	logName := filepath.Join("logs", fmt.Sprintf("%s.log", tc.ID))
 	logContent := fmt.Sprintf("=== Test: %s ===\n", tc.ID)
 	logContent += fmt.Sprintf("Config: %s\n", tc.ConfigString())
 	logContent += fmt.Sprintf("Command: %s %v\n", e.BinaryPath, args)
@@ -148,9 +166,11 @@ func (e *Executor) Run(ctx context.Context, tc TestCase, profileMode string) (*E
 	logContent += "\n=== STDERR ===\n"
 	logContent += result.Stderr
 
-	if err := os.WriteFile(logPath, []byte(logContent), 0644); err != nil {
+	// Save log file (root-confined name, owner-only: the path is a name
+	// under the executor's root, never an absolute path)
+	if err := e.root.WriteFile(logName, []byte(logContent), 0600); err != nil {
 		// Log write failure but don't fail the test
-		fmt.Fprintf(os.Stderr, "Warning: failed to write log file %s: %v\n", logPath, err)
+		fmt.Fprintf(os.Stderr, "Warning: failed to write log file %s: %v\n", logName, err)
 	}
 
 	return result, nil
@@ -158,9 +178,12 @@ func (e *Executor) Run(ctx context.Context, tc TestCase, profileMode string) (*E
 
 // BuildBinary builds the cmd/ring binary if needed
 func BuildBinary(projectRoot string) (string, error) {
-	binaryPath := filepath.Join(projectRoot, "bin", "ring")
+	// The -o path is relative to cmd.Dir (= projectRoot), so the exec
+	// arguments are literals (gosec G204); the absolute path for the caller
+	// is derived after the build.
+	const relBinaryPath = "bin/ring"
 
-	cmd := exec.Command("go", "build", "-o", binaryPath, "./cmd/ring/")
+	cmd := exec.Command("go", "build", "-o", relBinaryPath, "./cmd/ring/")
 	cmd.Dir = projectRoot
 
 	var stderr bytes.Buffer
@@ -170,7 +193,7 @@ func BuildBinary(projectRoot string) (string, error) {
 		return "", fmt.Errorf("failed to build binary: %w\nstderr: %s", err, stderr.String())
 	}
 
-	return binaryPath, nil
+	return filepath.Join(projectRoot, relBinaryPath), nil
 }
 
 // FindProjectRoot finds the project root directory
@@ -195,4 +218,3 @@ func FindProjectRoot() (string, error) {
 		dir = parent
 	}
 }
-

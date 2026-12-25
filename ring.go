@@ -5,9 +5,10 @@ import (
 	"sync/atomic"
 )
 
+// Sentinel errors returned by NewShardedRing.
 var (
-	ErrNotPowerOfTwo = errors.New("numShards must be a power of 2")
-	ErrInvalidSize   = errors.New("totalCapacity must be greater than 0 and divisible by numShards")
+	ErrNotPowerOfTwo = errors.New("numShards and totalCapacity must be powers of 2")
+	ErrInvalidSize   = errors.New("totalCapacity must be greater than 0 and at least numShards")
 )
 
 // slot holds a value with its sequence number for safe concurrent access
@@ -16,34 +17,44 @@ type slot struct {
 	value any
 }
 
-// Shard is an independent lock-free ring buffer segment
-type Shard struct {
+// shard is an independent lock-free ring buffer segment.
+// Deliberately unexported (P6.4): every field is private, every method is
+// private, and the only correct way to reach a shard is through
+// ShardedRing's producer/consumer methods — an exported Shard was API
+// surface a user could hold but never meaningfully interact with.
+type shard struct {
 	buffer   []slot
 	size     uint64
+	sizeMask uint64 // size-1: hot-path index masking instead of % (P3.1)
 	writePos uint64 // Next position to claim for writing
 	readPos  uint64 // Next position to read from
 
 	// Cache line padding (64 bytes typical cache line)
-	// Note: With []*Shard (pointer array), each shard is heap-allocated separately,
+	// Note: With []*shard (pointer array), each shard is heap-allocated separately,
 	// so padding has minimal impact (run: make bench-padding to verify).
 	// Kept as defensive measure for:
 	// - Future changes to allocation patterns
 	// - Platforms with different allocator behaviors
 	// - Embedded/contiguous allocation scenarios
 	// Can be removed to save ~40 bytes per shard if memory is constrained.
-	//_ [40]byte
+	// _ [40]byte
 }
 
 // ShardedRing is a sharded lock-free MPSC ring buffer
 type ShardedRing struct {
-	shards         []*Shard
+	shards         []*shard
 	numShards      uint64
 	mask           uint64
 	readStartShard uint64 // Rotating start position for fair shard reading (single consumer, no atomic needed)
 }
 
-// NewShardedRing creates a new sharded ring buffer
-// totalCapacity: total number of items the ring can hold across all shards
+// NewShardedRing creates a new sharded ring buffer.
+// totalCapacity: total number of items the ring can hold across all shards;
+// it must be a power of 2 (and at least numShards) — otherwise
+// ErrNotPowerOfTwo/ErrInvalidSize. Requiring a power of 2 lets the hot paths
+// index with pos & sizeMask instead of pos % size (P3.1; the divisibility
+// contract from P1.4 is subsumed — a power-of-two totalCapacity with a
+// power-of-two numShards is always divisible).
 // numShards: number of shards (must be a power of 2)
 func NewShardedRing(totalCapacity uint64, numShards uint64) (*ShardedRing, error) {
 	if !isPowerOfTwo(numShards) {
@@ -54,21 +65,23 @@ func NewShardedRing(totalCapacity uint64, numShards uint64) (*ShardedRing, error
 		return nil, ErrInvalidSize
 	}
 
-	shardCapacity := totalCapacity / numShards
-	if shardCapacity == 0 {
-		return nil, ErrInvalidSize
+	if !isPowerOfTwo(totalCapacity) {
+		return nil, ErrNotPowerOfTwo
 	}
 
-	shards := make([]*Shard, numShards)
+	shardCapacity := totalCapacity / numShards
+
+	shards := make([]*shard, numShards)
 	for i := uint64(0); i < numShards; i++ {
 		buffer := make([]slot, shardCapacity)
 		// Initialize each slot's sequence to its index (marks as "empty/ready for write")
 		for j := uint64(0); j < shardCapacity; j++ {
 			buffer[j].seq = j
 		}
-		shards[i] = &Shard{
-			buffer: buffer,
-			size:   shardCapacity,
+		shards[i] = &shard{
+			buffer:   buffer,
+			size:     shardCapacity,
+			sizeMask: shardCapacity - 1,
 		}
 	}
 
@@ -85,7 +98,7 @@ func isPowerOfTwo(n uint64) bool {
 }
 
 // selectShard returns the shard for a given producer ID
-func (r *ShardedRing) selectShard(producerID uint64) *Shard {
+func (r *ShardedRing) selectShard(producerID uint64) *shard {
 	shardIdx := producerID & r.mask
 	return r.shards[shardIdx]
 }
@@ -98,19 +111,33 @@ func (r *ShardedRing) Write(producerID uint64, value any) bool {
 }
 
 // write writes a value to the shard (lock-free)
-func (s *Shard) write(value any) bool {
+func (s *shard) write(value any) bool {
 	for {
-		// Load current write position
+		// Full only when every claimed position is still unread. Checked BEFORE
+		// the slot's seq: a stale writePos whose slot seq was already advanced by
+		// the CAS winner used to be mistaken for a full ring (spurious false on a
+		// non-full shard — FuzzConcurrentMPSC), and with a single-slot shard the
+		// write's seq=pos+1 collides with the next position's availability token
+		// (unread data silently overwritten — FuzzWriteDrain).
 		pos := atomic.LoadUint64(&s.writePos)
-		idx := pos % s.size
-		sl := &s.buffer[idx]
+		readPos := atomic.LoadUint64(&s.readPos)
+		if pos < readPos {
+			// Stale snapshot: the consumer already read past this pos — reload,
+			// or pos-readPos would underflow and report a phantom full ring.
+			continue
+		}
+		if pos-readPos >= s.size {
+			return false
+		}
+		sl := &s.buffer[pos&s.sizeMask]
 
 		// Check if slot is available for writing
 		// Slot is available when seq == pos (initial or after consumer released it)
 		seq := atomic.LoadUint64(&sl.seq)
 		if seq != pos {
-			// Slot not available - ring is full
-			return false
+			// Not full (checked above) — another writer claimed pos while we
+			// held a stale copy; reload and retry.
+			continue
 		}
 
 		// Try to claim this position using CAS
@@ -134,6 +161,8 @@ func (s *Shard) write(value any) bool {
 // TryRead attempts to read one item from any shard
 // Returns the value and true if an item was read, nil and false if all shards are empty
 // Uses a rotating start position to ensure fair distribution across shards
+//
+// Single-consumer contract: must be called from exactly one goroutine (see doc.go).
 func (r *ShardedRing) TryRead() (any, bool) {
 	start := r.readStartShard
 	r.readStartShard++
@@ -147,10 +176,9 @@ func (r *ShardedRing) TryRead() (any, bool) {
 }
 
 // tryRead attempts to read one item from the shard
-func (s *Shard) tryRead() (any, bool) {
+func (s *shard) tryRead() (any, bool) {
 	readPos := atomic.LoadUint64(&s.readPos)
-	idx := readPos % s.size
-	sl := &s.buffer[idx]
+	sl := &s.buffer[readPos&s.sizeMask]
 
 	// Check if the slot has data ready (seq should be readPos+1 when written)
 	seq := atomic.LoadUint64(&sl.seq)
@@ -176,6 +204,8 @@ func (s *Shard) tryRead() (any, bool) {
 
 // ReadBatch reads up to maxItems from all shards in a round-robin fashion
 // Returns a slice of items read (may be empty if ring is empty)
+//
+// Single-consumer contract: must be called from exactly one goroutine (see doc.go).
 func (r *ShardedRing) ReadBatch(maxItems int) []any {
 	result := make([]any, 0, maxItems)
 	return r.ReadBatchInto(result, maxItems)
@@ -185,6 +215,9 @@ func (r *ShardedRing) ReadBatch(maxItems int) []any {
 // The slice is reset to length 0, then items are appended up to maxItems
 // Returns the slice with items read (may be empty if ring is empty)
 // Uses a rotating start position to ensure fair distribution across shards
+//
+// Single-consumer contract: must be called from exactly one goroutine (see doc.go).
+//
 // Usage with sync.Pool:
 //
 //	buf := pool.Get().([]any)[:0]

@@ -288,4 +288,3 @@ func BenchmarkGenerateTestCases(b *testing.B) {
 		GenerateTestCases(cfg)
 	}
 }
-

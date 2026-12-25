@@ -10,8 +10,8 @@ import (
 // ParsedMetrics contains metrics extracted from cmd/ring output
 type ParsedMetrics struct {
 	// Ring size (auto-calculated or specified)
-	RingSize     int
-	RingShards   int
+	RingSize       int
+	RingShards     int
 	AutoCalculated bool
 
 	// Per-interval stats (from [stats] lines)
@@ -36,14 +36,14 @@ type ParsedMetrics struct {
 
 // IntervalStat represents one [stats] log line
 type IntervalStat struct {
-	Inserted  uint64
-	Trimmed   uint64
-	Rate      float64 // Mb/s
-	BTreeLen  int
-	RingLen   int
-	RingCap   int
-	Produced  uint64
-	Dropped   uint64
+	Inserted uint64
+	Trimmed  uint64
+	Rate     float64 // Mb/s
+	BTreeLen int
+	RingLen  int
+	RingCap  int
+	Produced uint64
+	Dropped  uint64
 }
 
 // Regular expressions for parsing
@@ -158,4 +158,3 @@ func ParseOutput(stdout string) (*ParsedMetrics, error) {
 func (m *ParsedMetrics) HasValidStats() bool {
 	return m.Produced > 0 || len(m.IntervalStats) > 0
 }
-

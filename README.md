@@ -350,7 +350,7 @@ When a shard is full, the ring buffer supports multiple retry strategies. Each s
 | **Bursty workloads** | `BurstyTrafficConfig()` | Long warmup period between bursts |
 | **Legacy behavior** | `LegacySleepConfig()` | Original SleepBackoff strategy |
 
-⚠️ **Avoid `NextShard` under extreme load** - When all shards are saturated, the overhead of iterating through shards hurts performance significantly.
+⚠️ **Avoid `SpinThenYield` above ~16 producers** - its spinning retry threads starve the producer goroutines once spinners compete with producers for cores (78–90% drops at 32 producers; see `documentation/STRATEGY-TEST-ANALYSIS.md`).
 
 💡 **Why AutoAdaptive?** At high rates, `time.Sleep()` becomes a bottleneck (~1ms minimum granularity). `runtime.Gosched()` (Yield) achieves ~25M ops/sec. AutoAdaptive automatically uses Yield when active and only sleeps after sustained idle periods.
 
@@ -360,9 +360,8 @@ Based on testing at various throughput levels (see `documentation/STRATEGY-TEST-
 
 | Load | All Strategies |
 |------|---------------|
-| < 800 Mb/s | Perform identically |
-| 800-1600 Mb/s | Minor differences emerge |
-| > 1600 Mb/s | `SleepBackoff`/`AdaptiveBackoff` best, `NextShard` worst |
+| < 1600 Mb/s | Perform identically (SpinThenYield marginally below 100% from 8 producers) |
+| > 1600 Mb/s | All hit the same consumer-drain ceiling (~2320 Mb/s at the 5ms consumer) with 0 drops — except `SpinThenYield`, which collapses above 16 producers |
 
 **System ceiling**: On a 12-core Ryzen Threadripper, maximum sustainable throughput was ~2300 Mb/s regardless of strategy. That ceiling is the consumer's drain rate — `ReadBatch(1000)` per wake × 200 wakes/s at the 5ms cadence (see [Performance at a Glance](#performance-at-a-glance)) — not the retry strategy.
 

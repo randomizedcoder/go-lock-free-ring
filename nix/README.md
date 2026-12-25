@@ -47,7 +47,7 @@ log also kept at `$out/test.log` on success.
 | `test-deadnix` | deadnix — unused bindings/arguments in the Nix tree |
 | `test-statix` | statix — Nix antipatterns (scope configured in [../statix.toml](../statix.toml)) |
 | `test-nix-fmt` | `nixfmt --check` over every `*.nix` — the CI gate for `nix fmt` |
-| `test-datagen` | full data-generator suite including the ~30s rate tests |
+| `test-datagen` | full data-generator suite including the ~30s rate tests; the smoothness oracle is skipped in the sandbox (it needs a quiet machine — [tests/default.nix](tests/default.nix)) |
 | `test-integration-smoke` | builds `bin/ring` inside the sandbox and runs the 3s smoke config |
 | `test-integration-quick` | the quick matrix: 1–8 producers, 10–50 Mb/s, 4 × 5s tests |
 | `test-gofmt` | fails if any `.go` file needs `gofmt` |

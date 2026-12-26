@@ -26,6 +26,11 @@ type StrategyComparisonResult struct {
 
 	// Cross-dimensional: strategy × GOMAXPROCS
 	Matrix map[string]map[int]*StrategyMetrics
+
+	// Automatic profile capture (design §7.4): degraded cells re-run with
+	// cpu+heap profiles, bounded by maxAutoProfileCells.
+	AutoProfileCells int
+	AutoProfiles     []ProfileRunResult
 }
 
 // StrategyMetrics holds aggregated metrics for a strategy or configuration
@@ -79,6 +84,10 @@ func (sm *StrategyMetrics) ThroughputEfficiency() float64 {
 	return sm.TotalAchievedRate / sm.TotalExpectedRate * 100
 }
 
+// maxAutoProfileCells bounds automatic profile re-runs per suite (A3:
+// 10 degraded-cell re-runs; each cell re-runs once, capturing cpu+heap).
+const maxAutoProfileCells = 10
+
 // RunStrategyComparison runs all strategy test cases and aggregates results
 func RunStrategyComparison(ctx context.Context, executor *Executor, tests []TestCase) (*StrategyComparisonResult, error) {
 	result := &StrategyComparisonResult{
@@ -87,6 +96,13 @@ func RunStrategyComparison(ctx context.Context, executor *Executor, tests []Test
 		ByGOMAXPROCS: make(map[int]*StrategyMetrics),
 		Matrix:       make(map[string]map[int]*StrategyMetrics),
 	}
+	// Lazily created session for auto-profile re-runs (design §7.4).
+	var profileSession *ProfileSession
+	defer func() {
+		if profileSession != nil {
+			_ = profileSession.Close()
+		}
+	}()
 
 	// Initialize metrics containers
 	for _, tc := range tests {
@@ -142,6 +158,12 @@ func RunStrategyComparison(ctx context.Context, executor *Executor, tests []Test
 		updateStrategyMetrics(result.ByGOMAXPROCS[tc.GOMAXPROCS], testResult)
 		updateStrategyMetrics(result.Matrix[tc.Strategy][tc.GOMAXPROCS], testResult)
 
+		// Automatic profile capture (design §7.4): re-run degraded cells
+		// once with cpu+heap profiles, bounded per suite. Profiles land in
+		// the session's profiles directory; the original test result and
+		// its metrics are untouched.
+		maybeAutoProfile(ctx, executor, result, testResult, tc, &profileSession)
+
 		// Print brief status
 		status := "PASS"
 		if !testResult.Passed {
@@ -172,6 +194,48 @@ func RunStrategyComparison(ctx context.Context, executor *Executor, tests []Test
 	}
 
 	return result, nil
+}
+
+// shouldAutoProfile reports whether a completed case triggers the
+// automatic profile re-run: degraded (validation failed or achieved < 90%
+// of expected, mirroring the §7.4 trigger) and budget remaining.
+func shouldAutoProfile(cellsUsed int, tr TestResult) bool {
+	if cellsUsed >= maxAutoProfileCells {
+		return false
+	}
+	if tr.Validation == nil || !tr.Validation.AllValid {
+		return true
+	}
+	return tr.Validation.AchievedRate < 0.90*tr.Validation.ExpectedRate
+}
+
+// maybeAutoProfile re-runs a degraded cell once with cpu+heap profiles
+// (design §7.4), consuming one budget slot. The session is created lazily
+// on first use and reused; if it cannot be created, the budget is spent
+// so later cells do not retry.
+func maybeAutoProfile(ctx context.Context, executor *Executor, result *StrategyComparisonResult,
+	tr TestResult, tc TestCase, session **ProfileSession) {
+	if !shouldAutoProfile(result.AutoProfileCells, tr) {
+		return
+	}
+	result.AutoProfileCells++
+	if *session == nil {
+		s, err := NewProfileSession(executor.OutputDir, []ProfileType{ProfileCPU, ProfileHeap})
+		if err != nil {
+			fmt.Printf("  auto-profile: session disabled (%v)\n", err)
+			result.AutoProfileCells = maxAutoProfileCells // don't retry every cell
+			return
+		}
+		*session = s
+	}
+	for _, r := range (*session).RunWithProfiling(ctx, executor, tc) {
+		if r.Error != nil {
+			fmt.Printf("  auto-profile %s/%s: %v\n", tc.ID, r.ProfileType, r.Error)
+			continue
+		}
+		fmt.Printf("  auto-profile %s/%s: %s\n", tc.ID, r.ProfileType, r.ProfilePath)
+		result.AutoProfiles = append(result.AutoProfiles, r)
+	}
 }
 
 // updateStrategyMetrics updates aggregated metrics with a test result

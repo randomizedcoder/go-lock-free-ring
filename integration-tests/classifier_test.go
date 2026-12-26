@@ -1,0 +1,291 @@
+package integration_tests
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+// classifyCase is the table-driven shape for TestClassify: a synthetic
+// TestCase + ParsedMetrics pair, the expected classification, and whether
+// the expected evidence substring must appear.
+type classifyCase struct {
+	name       string
+	tc         TestCase
+	m          *ParsedMetrics
+	want       string
+	confidence float64
+	evidence   string // must appear in some evidence line
+}
+
+// diagMetrics builds a ParsedMetrics skeleton with diagnostics attached.
+func diagMetrics(avgRate float64, d *Diagnostics, tailRingLen, tailRingCap int) *ParsedMetrics {
+	return &ParsedMetrics{
+		AverageRate: avgRate,
+		IntervalStats: []IntervalStat{
+			{Rate: avgRate, RingLen: tailRingLen, RingCap: tailRingCap},
+		},
+		Diagnostics: d,
+	}
+}
+
+// drainCase builds the consumer-drain-bound shape: a consumer whose drain
+// capacity (itemsP99 × wake rate × bytes) exactly explains the achieved
+// rate, never idle, ring backed up.
+func drainCase(achieved float64) *ParsedMetrics {
+	// 200 wakes/s (2000 wakes / 10s), 1000 items per wake (P99), 1450 B
+	// packets: capacity = 200×1000×1450×8/1e6 = 2320 Mb/s — the verified
+	// ceiling.
+	return diagMetrics(achieved, &Diagnostics{
+		Wakes: 2000, IdleWakes: 0, ItemsP50: 1000, ItemsP99: 1000, MaxItems: 1000,
+	}, 3000, 4096)
+}
+
+// testStrategyNextShard is the drain-signature strategy used across the
+// classifier tests.
+const testStrategyNextShard = "NextShard"
+
+// runDur is the table cases’ test duration.
+var runDur = 10 * time.Second
+
+// classifyCases is the file-level table for TestClassifyTableDriven (the
+// inline literal pushed the function over the funlen budget).
+var classifyCases = []classifyCase{
+	{
+		name: "consumer-drain-bound fires on the verified signature",
+		tc:   TestCase{Strategy: testStrategyNextShard, Producers: 16, Rate: 200, PacketSize: 1450, Duration: runDur},
+		// expected 3200 Mb/s, achieved 2320 = 72.5% < 90% → degraded;
+		// capacity 2320 → ratio 1.0.
+		m:          drainCase(2320),
+		want:       ClassConsumerDrainBound,
+		confidence: ConfidenceHigh,
+		evidence:   "drain capacity",
+	},
+	{
+		name: "consumer-drain-bound requires degraded case",
+		tc:   TestCase{Strategy: testStrategyNextShard, Producers: 4, Rate: 10, PacketSize: 1450, Duration: runDur},
+		// expected 40, achieved 40 = 100% ≥ 90% → not degraded.
+		m:    drainCase(40),
+		want: ClassUndetermined,
+	},
+	{
+		name: "consumer-drain-bound rejects rate above drain capacity",
+		tc:   TestCase{Strategy: testStrategyNextShard, Producers: 16, Rate: 200, PacketSize: 1450, Duration: runDur},
+		// achieved 3200 ≠ capacity 2320 (+38%) — producers, not the
+		// consumer, would be the constraint.
+		m:    drainCase(3200),
+		want: ClassUndetermined,
+	},
+	{
+		name: "consumer-drain-bound rejects idle consumer",
+		tc:   TestCase{Strategy: testStrategyNextShard, Producers: 16, Rate: 200, PacketSize: 1450, Duration: runDur},
+		m: diagMetrics(2280, &Diagnostics{
+			Wakes: 2000, IdleWakes: 100, ItemsP50: 1000, ItemsP99: 1000, MaxItems: 1000,
+		}, 3000, 4096),
+		want: ClassUndetermined,
+	},
+	{
+		name: "consumer-drain-bound rejects empty ring tail",
+		tc:   TestCase{Strategy: testStrategyNextShard, Producers: 16, Rate: 200, PacketSize: 1450, Duration: runDur},
+		m: diagMetrics(2300, &Diagnostics{
+			Wakes: 2000, IdleWakes: 0, ItemsP50: 1000, ItemsP99: 1000, MaxItems: 1000,
+		}, 0, 4096),
+		want: ClassUndetermined,
+	},
+	{
+		name: "spinner-starved fires from configuration alone",
+		tc:   TestCase{Strategy: StrategySpinThenYield, Producers: 32, Rate: 100, PacketSize: 1450, Duration: runDur, GOMAXPROCS: 8},
+		// 32 producers ≥ 2·8; no diagnostics needed (pre-P2 log shape).
+		m:          &ParsedMetrics{AverageRate: 707, IntervalStats: []IntervalStat{{Rate: 707}}},
+		want:       ClassSpinnerStarved,
+		confidence: ConfidenceHigh,
+		evidence:   "32 producers",
+	},
+	{
+		name: "spinner-starved requires oversubscription",
+		tc:   TestCase{Strategy: StrategySpinThenYield, Producers: 16, Rate: 200, PacketSize: 1450, Duration: runDur, GOMAXPROCS: 16},
+		// 16 spinners ≤ 16 procs — not the verified signature; the drain
+		// rule takes over instead.
+		m:          drainCase(2320),
+		want:       ClassConsumerDrainBound,
+		confidence: ConfidenceHigh,
+	},
+	{
+		name:       "spinner rule needs the SpinThenYield strategy",
+		tc:         TestCase{Strategy: testStrategy, Producers: 32, Rate: 100, PacketSize: 1450, Duration: runDur, GOMAXPROCS: 8},
+		m:          drainCase(2320),
+		want:       ClassConsumerDrainBound,
+		confidence: ConfidenceHigh,
+	},
+	{
+		name: "writer-contention fires on the hypothesis shape",
+		tc:   TestCase{Strategy: testStrategy, Producers: 16, Rate: 200, PacketSize: 1450, Duration: runDur},
+		m: diagMetrics(1500, &Diagnostics{
+			Writes: 100000, CasFail: 60000, FullRejected: 100,
+		}, 10, 4096),
+		want:       ClassWriterContention,
+		confidence: ConfidenceLow,
+		evidence:   "capacity exists",
+	},
+	{
+		name: "writer-contention rejects full-ring alternative",
+		tc:   TestCase{Strategy: testStrategy, Producers: 16, Rate: 200, PacketSize: 1450, Duration: runDur},
+		m: diagMetrics(1500, &Diagnostics{
+			Writes: 100000, CasFail: 60000, FullRejected: 100,
+		}, 4000, 4096),
+		// ring not ≈ 0: capacity does NOT exist → the casFail story
+		// does not hold.
+		want: ClassUndetermined,
+	},
+	{
+		name: "writer-contention rejects when fullRejected dominates",
+		tc:   TestCase{Strategy: testStrategy, Producers: 16, Rate: 200, PacketSize: 1450, Duration: runDur},
+		m: diagMetrics(1500, &Diagnostics{
+			Writes: 100000, CasFail: 60000, FullRejected: 20000,
+		}, 10, 4096),
+		// > 5% rejected: the ring is full, not race-lost.
+		want: ClassUndetermined,
+	},
+	{
+		name: "shard-imbalance fires on per-shard spread",
+		tc:   TestCase{Strategy: testStrategy, Producers: 16, Rate: 200, PacketSize: 1450, Duration: runDur},
+		m: diagMetrics(1500, &Diagnostics{
+			Writes: 100000, CasFail: 70000, FullRejected: 100,
+			ShardCasFail:       []uint64{60000, 50, 60, 55},
+			ShardSlotContended: []uint64{10, 0, 0, 0},
+		}, 10, 4096),
+		// NOTE: writer-contention would also match (casFail 70% > 50%,
+		// fullRejected 0.1% < 5%, ring ≈ 0) — rule order puts
+		// writer-contention first.
+		want:       ClassWriterContention,
+		confidence: ConfidenceLow,
+	},
+	{
+		name: "shard-imbalance fires when writer-contention does not",
+		tc:   TestCase{Strategy: testStrategy, Producers: 16, Rate: 200, PacketSize: 1450, Duration: runDur},
+		m: diagMetrics(1500, &Diagnostics{
+			Writes: 100000, CasFail: 100, FullRejected: 100,
+			ShardCasFail: []uint64{60000, 50, 60, 55},
+		}, 10, 4096),
+		want:       ClassShardImbalance,
+		confidence: ConfidenceLow,
+		evidence:   "per-shard",
+	},
+	{
+		name: "balanced shards do not classify",
+		tc:   TestCase{Strategy: testStrategy, Producers: 16, Rate: 200, PacketSize: 1450, Duration: runDur},
+		m: diagMetrics(1500, &Diagnostics{
+			Writes: 100000, CasFail: 100, FullRejected: 100,
+			ShardCasFail: []uint64{100, 101, 99, 100},
+		}, 10, 4096),
+		want: ClassUndetermined,
+	},
+	{
+		name:     "degraded without diagnostics is undetermined with reason",
+		tc:       TestCase{Strategy: testStrategy, Producers: 16, Rate: 200, PacketSize: 1450, Duration: runDur},
+		m:        &ParsedMetrics{AverageRate: 1500, IntervalStats: []IntervalStat{{Rate: 1500}}},
+		want:     ClassUndetermined,
+		evidence: "no diagnostics",
+	},
+}
+
+func TestClassifyTableDriven(t *testing.T) {
+	for _, c := range classifyCases {
+		t.Run(c.name, func(t *testing.T) {
+			got := Classify(c.tc, c.m)
+			if got.Name != c.want {
+				t.Fatalf("Classify = %q, want %q (evidence: %v)", got.Name, c.want, got.Evidence)
+			}
+			if got.Confidence != c.confidence {
+				t.Errorf("confidence = %v, want %v", got.Confidence, c.confidence)
+			}
+			if c.evidence != "" && !evidenceContains(got.Evidence, c.evidence) {
+				t.Errorf("evidence missing %q; got %v", c.evidence, got.Evidence)
+			}
+		})
+	}
+}
+
+func evidenceContains(evidence []string, substr string) bool {
+	for _, e := range evidence {
+		if strings.Contains(e, substr) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestClassifyMatrixFixtures runs the classifier against the committed
+// 2026-12 matrix-cell logs (D4.2). The 32p SpinThenYield cell is the
+// verified spinner signature and fires from the configuration alone —
+// these logs predate Phase 2, which is exactly why the drain rule cannot
+// evaluate on them (asserted, not hidden).
+func TestClassifyMatrixFixtures(t *testing.T) {
+	t.Run("32p SpinThenYield is spinner-starved", func(t *testing.T) {
+		m, err := ParseOutput(loadFixture(t, "matrix-32p-spinthenyield-100mb.log"))
+		if err != nil {
+			t.Fatalf("ParseOutput: %v", err)
+		}
+		if m.Diagnostics != nil {
+			t.Fatal("pre-P2 matrix log unexpectedly carried diagnostics")
+		}
+		tc := TestCase{
+			Strategy: StrategySpinThenYield, Producers: 32, Rate: 100,
+			PacketSize: 1450, Duration: 10 * time.Second,
+			// The log was produced with default GOMAXPROCS on a 24-core
+			// machine; the fixture pins that provenance.
+			GOMAXPROCS: 24,
+		}
+		got := Classify(tc, m)
+		if got.Name != ClassSpinnerStarved {
+			t.Fatalf("Classify = %q, want %q (evidence: %v)", got.Name, ClassSpinnerStarved, got.Evidence)
+		}
+		if got.Confidence != ConfidenceHigh {
+			t.Errorf("confidence = %v, want high", got.Confidence)
+		}
+		// 702.4 Mb/s average of 3200 expected = 22% — the verified collapse.
+		if !evidenceContains(got.Evidence, "32 producers") {
+			t.Errorf("evidence missing producer count: %v", got.Evidence)
+		}
+	})
+
+	t.Run("16p NextShard 200Mb/s is undetermined on a pre-P2 log", func(t *testing.T) {
+		m, err := ParseOutput(loadFixture(t, "matrix-16p-nextshard-200mb.log"))
+		if err != nil {
+			t.Fatalf("ParseOutput: %v", err)
+		}
+		if m.Diagnostics != nil {
+			t.Fatal("pre-P2 matrix log unexpectedly carried diagnostics")
+		}
+		tc := TestCase{
+			Strategy: testStrategyNextShard, Producers: 16, Rate: 200,
+			PacketSize: 1450, Duration: 10 * time.Second,
+		}
+		got := Classify(tc, m)
+		// The verified cell is consumer-drain-bound, but the rule needs
+		// the Drain line this pre-Phase-2 log cannot carry. Undetermined
+		// with the reason named — never guessed. The fresh-binary
+		// validation is D4.5.
+		if got.Name != ClassUndetermined {
+			t.Fatalf("Classify = %q, want %q (evidence: %v)", got.Name, ClassUndetermined, got.Evidence)
+		}
+		if !evidenceContains(got.Evidence, "no diagnostics") {
+			t.Errorf("evidence missing the no-diagnostics reason: %v", got.Evidence)
+		}
+	})
+
+	t.Run("healthy post-P2 fixture stays undetermined", func(t *testing.T) {
+		m, err := ParseOutput(loadFixture(t, "ring-post-p2.log"))
+		if err != nil {
+			t.Fatalf("ParseOutput: %v", err)
+		}
+		tc := TestCase{Strategy: testStrategy, Producers: 4, Rate: 10, PacketSize: 1450, Duration: 3 * time.Second}
+		got := Classify(tc, m)
+		if got.Name != ClassUndetermined {
+			t.Fatalf("healthy case classified %q: %v", got.Name, got.Evidence)
+		}
+		if !evidenceContains(got.Evidence, "not degraded") {
+			t.Errorf("evidence missing not-degraded reason: %v", got.Evidence)
+		}
+	})
+}

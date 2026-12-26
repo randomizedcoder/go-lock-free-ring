@@ -81,6 +81,11 @@ type Diagnostics struct {
 	HeapBytes uint64
 	GCCount   uint64
 	GCPauseNs uint64
+
+	// Shards: per-shard casFail/slotContended lists (Phase 4 line); nil
+	// when the log predates it.
+	ShardCasFail       []uint64
+	ShardSlotContended []uint64
 }
 
 // Regular expressions for parsing
@@ -106,6 +111,9 @@ var (
 	latencyNsRe = regexp.MustCompile(`Latency ns: p50=(\d+) p99=(\d+) p999=(\d+) max=(\d+) n=(\d+)`)
 	// Consumer: insertNs=4103358 trimNs=2390849 heapBytes=4054536 gcCount=1 gcPauseNs=408580
 	consumerRe = regexp.MustCompile(`Consumer: insertNs=(\d+) trimNs=(\d+) heapBytes=(\d+) gcCount=(\d+) gcPauseNs=(\d+)`)
+	// Shards: casFail=5,7,0,0 slotContended=2,3,0,0 (Phase 4; per-shard
+	// spread for the shard-imbalance rule — absent in pre-Phase-4 logs)
+	shardsRe = regexp.MustCompile(`Shards: casFail=([\d,]*) slotContended=([\d,]*)`)
 
 	// Final stats
 	producedRe  = regexp.MustCompile(`Produced: (\d+)`)
@@ -259,6 +267,24 @@ func (m *ParsedMetrics) parseDiagnosticsLine(line string) {
 		d.InsertNs, d.TrimNs, d.HeapBytes = v[0], v[1], v[2]
 		d.GCCount, d.GCPauseNs = v[3], v[4]
 	}
+	if matches := shardsRe.FindStringSubmatch(line); matches != nil {
+		d := m.diagnostics()
+		d.ShardCasFail = parseUintList(matches[1])
+		d.ShardSlotContended = parseUintList(matches[2])
+	}
+}
+
+// parseUintList parses a comma-separated uint64 list; empty stays nil.
+func parseUintList(s string) []uint64 {
+	if s == "" {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	out := make([]uint64, len(parts))
+	for i, p := range parts {
+		out[i], _ = strconv.ParseUint(p, 10, 64)
+	}
+	return out
 }
 
 // HasValidStats returns true if the metrics contain valid statistics

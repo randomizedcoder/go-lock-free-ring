@@ -267,7 +267,13 @@ Metrics: writes=… casFail=… slotContended=… staleSnap=… fullRejected=…
 Drain: wakes=… idle=… itemsP50=… itemsP99=… maxItems=…
 Latency ns: p50=… p99=… p999=… max=… n=…
 Consumer: insertNs=… trimNs=… heapBytes=… gcCount=… gcPauseNs=…
+Shards: casFail=5,7,0,0 slotContended=2,3,0,0
 ```
+
+The `Shards:` line is a Phase 4 addition (per-shard spread for the
+shard-imbalance rule, §7.2); it is appended after the original frozen
+lines, so logs from earlier Phase 2/3 binaries keep parsing with the
+per-shard fields absent.
 
 Flags: none required — Layer 2 is always on (it is free relative to what
 the harness already does). `-diag=false` suppresses for A/B verification of
@@ -295,7 +301,7 @@ Rules, ordered, each requiring the evidence named in parentheses:
 | Classification | Condition (all with rate ≥ 90% below expectations) |
 |---|---|
 | `consumer-drain-bound` | achieved ≈ itemsPerWake·wakeRate·bytes (±5%) **and** idleWakes ≈ 0 **and** ringLen high in tail stats (the verified §1 signature) |
-| `spinner-starved` | strategy == SpinThenYield **and** producers ≥ 2·GOMAXPROCS (the verified 32p signature) |
+| `spinner-starved` | strategy == SpinThenYield **and** producers > GOMAXPROCS (the verified 32p signature; 16 producers held rate and 32 collapsed on 24 procs — 1.33× oversubscription — so the condition is strict oversubscription, corrected from an earlier ≥ 2× draft that the verified cells contradict) |
 | `writer-contention` | casFail/writes > 0.5 **and** fullRejected/writes < 0.05 **and** ringLen ≈ 0 — capacity exists but shards are losing races (a *hypothesis* this instrumentation exists to confirm or kill, unlike the two above) |
 | `shard-imbalance` | max-shard casFail / median-shard casFail > 5 (per-shard spread is why ShardMetrics exists) |
 | `undetermined` | anything else — reported as such rather than guessed |

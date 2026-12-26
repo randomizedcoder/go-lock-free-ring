@@ -9,7 +9,7 @@ Legend: ⬜ Not started · 🔄 In progress (note the branch) · ✅ Done (PR +
 evidence) · ⏸ Blocked (reason) · 🔀 Amended (changed scope, rationale) ·
 ❌ Dropped (rationale)
 
-Overall: **17 of 32 tasks done** · Phase 1 code-complete (D1.8/D1.9 overhead measurement pending an idle machine) · Phase 2 code-complete (D2.7 same gate) · Phase 3 complete · last updated 2026-12-25
+Overall: **21 of 32 tasks done** · Phases 1–2 code-complete (D1.8/D1.9, D2.7, D4.2-fresh-fixture, D4.5 measurements pending an idle machine — load 17–29 on 24 cores) · Phase 3 complete · last updated 2026-12-25
 
 | Phase | Tasks | Done | Status |
 |-------|-------|------|--------|
@@ -60,12 +60,12 @@ Overall: **17 of 32 tasks done** · Phase 1 code-complete (D1.8/D1.9 overhead me
 
 | ID | Task | Status | Date | PR/commit | Evidence/notes |
 |----|------|--------|------|-----------|----------------|
-| D4.1 | `Classification` + pure `Classify()` | ⬜ | — | — | — |
-| D4.2 | Classifier tested against 2026-12 matrix fixtures | ⬜ | — | — | — |
-| D4.3 | Auto-profile re-run (bound: 10/suite) + goroutine dump | ⬜ | — | — | — |
-| D4.4 | Classification wired into report | ⬜ | — | — | — |
-| D4.5 | Validation run (spinner-starved + consumer-drain-bound fire) | ⬜ | — | — | — |
-| D4.6 | Phase gates | ⬜ | — | — | — |
+| D4.1 | `Classification` + pure `Classify()` | ✅ | 2026-12-25 | PR #17 | `classifier.go`: 5 rules ordered per design §7.2, fixed confidence tags (high = verified, low = hypothesis), evidence strings carrying the measured values; 16-case table-driven test incl. order precedence, degraded precondition, and every rule's reject path. **Rule correction (A8)**: spinner condition is `producers > GOMAXPROCS`, not the design's `≥ 2·GOMAXPROCS` — the verified cells are 16 held / 32 collapsed on 24 procs (1.33×); design §7.2 row corrected |
+| D4.2 | Classifier tested against 2026-12 matrix fixtures | 🔄 | 2026-12-25 | PR #17 | `matrix-32p-spinthenyield-100mb.log` (spinner-starved fires from configuration alone, high confidence) + `matrix-16p-nextshard-200mb.log` (pre-P2 log → undetermined with the no-diagnostics reason named — never guessed) committed from the PR-#11 matrix logs. The consumer-drain-bound **fires-on-real-log** assertion needs a fresh-binary degraded fixture (deferred with D4.5); fires now on the 2320-ceiling synthetic in the table test |
+| D4.3 | Auto-profile re-run (bound: 10/suite) + goroutine dump | ✅ | 2026-12-25 | PR #17 | `maybeAutoProfile`/`shouldAutoProfile` (bound A3 = 10 cells/suite, budget unit test); cmd/ring writes `goroutine-dump.txt` via contained root on both shutdown paths when `-profile` set. `TestAutoProfileDegradedCell` (23s, real binary): degraded cell → cpu+heap `.pprof` captured + dump found + original result preserved |
+| D4.4 | Classification wired into report | ✅ | 2026-12-25 | PR #17 | `convertTestResult` calls `Classify`; view gains `Evidence`; Diagnostics column shows `name (confidence)`; per-case row renders evidence lines above the diagnostic fields; render tests assert both |
+| D4.5 | Validation run (spinner-starved + consumer-drain-bound fire) | 🔄 | — | — | Deferred: machine load 17–29 on 24 cores (same gate as D1.8). Procedure: build fresh `./cmd/ring`, run 32p×100Mb/s SpinThenYield 10s (expect spinner-starved) and 16p×200Mb/s NextShard 10s (expect consumer-drain-bound), classify via `Classify`, record report excerpt here; the 16p log doubles as the D4.2 fresh fixture |
+| D4.6 | Phase gates | ✅ | 2026-12-25 | PR #17 | vet/race/tests (full + -short)/golangci ×2 tiers/gosec (0 issues, 1 known nosec) green; `nix flake check -L` via this PR's CI; cmd golden regenerated for the Shards line |
 
 ## Phase 5 — Test matrices (D5.1–D5.6)
 
@@ -142,6 +142,9 @@ variants. Record results here and fill design §8.
 | A4 | `Writes` is derived in `Snapshot` as `Reads + Len`, not counted on the success path | A locked add per successful write would dominate the §8 row-2 budget; the derivation is exact at quiesce (the harness prints metrics only at shutdown) and makes "success path untouched" literally true. Exact even for pre-enable writes (Len is enable-independent) | 2026-12-25 | D1.1/D1.2 |
 | A5 | Type renamed `RingMetrics` → `Metrics` (`Metrics[T]` in v2) | revive: `ring.RingMetrics` stutters; fixed in source per repo rules, design + plan updated | 2026-12-25 | D1.1 |
 | A6 | `Writer.Backoffs()` returns `int32`, not `uint32` | gosec G115 (int32→uint32 conversion); returning the counter's native type is the honest fix — no dead guard branch, no suppression | 2026-12-25 | D1.3 |
+| A7 | `Shards:` per-shard line added to the final diagnostic block (Phase 4) | shard-imbalance (§7.2) and Phase 5 shard-scaling need per-shard casFail spread; appended after the frozen lines so pre-Phase-4 logs parse with the fields absent; design §6.3 amended | 2026-12-25 | D4.1/D4.3 |
+| A8 | spinner-starved condition = `producers > GOMAXPROCS` (corrected from design's `producers ≥ 2·GOMAXPROCS`) | The design's own verified cells contradict ≥2×: 16 producers held rate and 32 collapsed with default GOMAXPROCS on the 24-core run machine (1.33× oversubscription). Strict oversubscription matches both data points; design §7.2 row corrected | 2026-12-25 | D4.1 |
+| A9 | Drain capacity uses `itemsP99` (not P50 or max) | The verified ceiling mechanism is ReadBatch(1000) × wake rate; P99 is the robust tail (max is one-wake noise, P50 underestimates a saturated consumer) | 2026-12-25 | D4.1 |
 
 ## Change log
 

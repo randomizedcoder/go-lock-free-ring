@@ -59,6 +59,9 @@ func TestReportRendersDiagnostics(t *testing.T) {
 		"casFail=0",
 		"itemsP99=36",
 		"gc=1/408580ns",
+		// Phase 4: advisory classification + evidence render.
+		"undetermined (none)",      // healthy fixture: not degraded
+		"classification: achieved", // the not-degraded evidence line
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("report missing %q", want)
@@ -102,8 +105,14 @@ func TestReportRendersWithoutDiagnostics(t *testing.T) {
 	if !strings.Contains(string(html), ">—<") && !strings.Contains(string(html), ">— ") {
 		t.Error("pre-P2 report should render the em-dash placeholder for diagnostics")
 	}
+	if !strings.Contains(string(html), "classification:") {
+		t.Error("pre-P2 report should still render the classification evidence row")
+	}
 	if strings.Contains(string(html), "casFail=") {
 		t.Error("pre-P2 report must not render a diagnostics detail row")
+	}
+	if !strings.Contains(string(html), "undetermined (none)") {
+		t.Error("pre-P2 report should render the undetermined classification")
 	}
 }
 

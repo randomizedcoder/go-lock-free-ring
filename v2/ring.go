@@ -166,7 +166,9 @@ func (s *shard[T]) write(value T) bool {
 			continue
 		}
 		if pos-readPos >= s.size {
-			s.flushFailures(stale, contended, casFail)
+			if stale|contended|casFail != 0 {
+				s.flushFailures(stale, contended, casFail)
+			}
 			if m := s.rm.Load(); m != nil {
 				m.fullRejected.Add(1)
 			}
@@ -192,7 +194,9 @@ func (s *shard[T]) write(value T) bool {
 			continue
 		}
 
-		s.flushFailures(stale, contended, casFail)
+		if stale|contended|casFail != 0 {
+			s.flushFailures(stale, contended, casFail)
+		}
 
 		// Successfully claimed - now we have exclusive access to this slot
 		// Write the value

@@ -36,7 +36,7 @@ design's "success path is untouched" invariant and the §8 row-1 budget.
 Amended semantics, preserving the loud-misuse intent:
 
 1. Double-enable **panics** (detected for free by the failed
-   `CompareAndSwap` on the nil `RingMetrics` pointer).
+   `CompareAndSwap` on the nil `Metrics` pointer).
 2. Enable-after-traffic is **documented as undercount-only** (failure-path
    loads skip nil; earlier events are missed, never double-counted); the
    harness contract (call immediately after construction) is asserted by a
@@ -60,9 +60,9 @@ with D2.3.
 
 | ID | Task | Files | Acceptance |
 |----|------|-------|------------|
-| D1.1 | `RingMetrics`, `ShardMetrics` (padded lines, separate from `shard`), `MetricsSnapshot`, `Snapshot()` per design §5.1–5.3 | `metrics.go` (new), both modules | compiles; counter set matches design §5.1 table exactly |
+| D1.1 | `Metrics`, `ShardMetrics` (padded lines, separate from `shard`), `MetricsSnapshot`, `Snapshot()` per design §5.1–5.3 | `metrics.go` (new), both modules | compiles; counter set matches design §5.1 table exactly |
 | D1.2 | API + hooks: `EnableMetrics()` (A1 semantics) / `Metrics()`; failure-path nil-checked atomics in `shard.write` (all three `continue` paths + full rejection); plain read-side counters in `TryRead`/`ReadBatchInto`; design §5.2 wording updated (A1) | `ring.go`, `metrics.go`, `v2/ring.go`, `v2/metrics.go` | unit tests: enable-before-use works; double-enable panics; late-enable undercounts per documented contract |
-| D1.3 | `Writer.Backoffs() uint32` exposing the existing atomic `backoffCount` | `writer.go`, `v2/writer.go` | test asserts count across a scripted backoff sequence |
+| D1.3 | `Writer.Backoffs() int32` exposing the existing atomic `backoffCount` | `writer.go`, `v2/writer.go` | test asserts count across a scripted backoff sequence |
 | D1.4 | v2 parity mirror of D1.1–D1.3 | `v2/` | v2 suites green; API identical modulo `Ring[T]` |
 | D1.5 | Exactness and race tests: single-goroutine scripted sequences assert exact counters; N colliding writers on one shard ⇒ `casFailures ≥ N−1` (pigeonhole); full shard ⇒ `fullRejected` exact; `-race` invariants (monotonic counters; `reads == consumed` under no-loss) | `metrics_test.go`, `v2/metrics_test.go` | all green incl. `-race` |
 | D1.6 | Fuzz oracle extension (metrics-enabled runs): `FuzzConcurrentMPSC`, `FuzzWriteDrain` assert `reads == consumed`, `fullRejected == 0` unless the ring filled, counter monotonicity | `fuzz_test.go`, `v2/fuzz_test.go` | corpus + 30s `go test -fuzz` per oracle clean, `-race` |

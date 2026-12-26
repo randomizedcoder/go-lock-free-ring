@@ -60,6 +60,22 @@ strategies, the splitmix64 stream, and every correctness fix from the v1
 history (IMPROVEMENTS.md P1.1–P1.7) — the code is the v1 tree with the value
 type parameterized; nothing else changed.
 
+## Metrics (opt-in)
+
+The v1 metrics API carries over, with a typed container:
+
+```go
+r.EnableMetrics()                  // once, immediately after construction
+m := r.Metrics()                   // *Metrics[T]; nil until enabled
+snap := m.Snapshot()               // MetricsSnapshot (typed derivation of Writes)
+```
+
+Per-shard CAS failures, slot contention, stale snapshots, full rejections,
+reads and drain saturation — same semantics as v1 (success path untouched,
+failure-path nil checks when disabled, double-enable panics, late enable
+undercounts; see
+[DESIGN-DIAGNOSTIC-INSTRUMENTATION.md](../documentation/DESIGN-DIAGNOSTIC-INSTRUMENTATION.md)).
+
 ## Gates
 
 The module is held to the same bar as v1, wired through the same Nix flake

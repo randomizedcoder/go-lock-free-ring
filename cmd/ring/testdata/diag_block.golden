@@ -3,3 +3,4 @@ Metrics: writes=1000 casFail=12 slotContended=5 staleSnap=1 fullRejected=3 reads
 Drain: wakes=5 idle=2 itemsP50=100 itemsP99=1000 maxItems=1000
 Latency ns: p50=1536 p99=2000 p999=2000 max=2000 n=5
 Consumer: insertNs=123456789 trimNs=9876543 heapBytes=64000 gcCount=3 gcPauseNs=150000
+Shards: casFail=5,7 slotContended=2,3

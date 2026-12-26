@@ -1,0 +1,33 @@
+=== Test: S010 ===
+Config: 16p×200Mb/1450b/5ms/NextShard
+Command: /home/das/Downloads/go-lock-free-ring/bin/ring [-producers=16 -rate=200.00 -packetSize=1450 -frequency=5 -duration=10s -btreeSize=4000 -debugLevel=3 -statsInterval=1 -ringShards=16 -strategy=NextShard]
+Start: 2026-12-25T14:35:28-08:00
+End: 2026-12-25T14:35:38-08:00
+Duration: 10.018888754s
+Exit Code: 0
+
+=== STDOUT ===
+
+=== STDERR ===
+2026/12/25 14:35:28 GOMAXPROCS: 24 (default)
+2026/12/25 14:35:28 Using retry strategy: NextShard
+2026/12/25 14:35:28 Ring size auto-calculated: 4096 (16 producers × 200.0 Mb/s, 5ms interval, 2.0x multiplier)
+2026/12/25 14:35:28 Starting: 16 producers @ 200.0 Mb/s, ring=4096/16 shards, strategy=NextShard, btree max=4000, consumer every 5ms
+2026/12/25 14:35:29 [stats] inserted=200000 trimmed=196000 rate=2318.39 Mb/s btree=4000 ring=2096/4096 produced=202096 dropped=0
+2026/12/25 14:35:30 [stats] inserted=200000 trimmed=200000 rate=2320.04 Mb/s btree=4000 ring=2096/4096 produced=402096 dropped=0
+2026/12/25 14:35:31 [stats] inserted=200000 trimmed=200000 rate=2319.33 Mb/s btree=4000 ring=3096/4096 produced=603096 dropped=0
+2026/12/25 14:35:32 [stats] inserted=200000 trimmed=200000 rate=2320.12 Mb/s btree=4000 ring=3096/4096 produced=803096 dropped=0
+2026/12/25 14:35:33 [stats] inserted=200000 trimmed=200000 rate=2319.45 Mb/s btree=4000 ring=3096/4096 produced=1003096 dropped=0
+2026/12/25 14:35:34 [stats] inserted=200000 trimmed=200000 rate=2320.42 Mb/s btree=4000 ring=2096/4096 produced=1202096 dropped=0
+2026/12/25 14:35:35 [stats] inserted=200000 trimmed=200000 rate=2321.16 Mb/s btree=4000 ring=3096/4096 produced=1403096 dropped=0
+2026/12/25 14:35:36 [stats] inserted=200000 trimmed=200000 rate=2319.11 Mb/s btree=4000 ring=3096/4096 produced=1603096 dropped=0
+2026/12/25 14:35:37 [stats] inserted=200000 trimmed=200000 rate=2320.39 Mb/s btree=4000 ring=2096/4096 produced=1802096 dropped=0
+2026/12/25 14:35:38 Duration 10s reached, shutting down...
+2026/12/25 14:35:38 Shutdown signal received, waiting for goroutines...
+2026/12/25 14:35:38 Clean shutdown completed in 10.183063ms
+2026/12/25 14:35:38 === Final Statistics ===
+2026/12/25 14:35:38 Produced: 2003112
+2026/12/25 14:35:38 Dropped:  0 (0.00%)
+2026/12/25 14:35:38 Consumed: 2003096
+2026/12/25 14:35:38 Trimmed:  1995000
+2026/12/25 14:35:38 BTree final size: 8096

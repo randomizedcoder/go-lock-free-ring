@@ -190,17 +190,10 @@ func run() int {
 	// Create B-tree
 	tree := btree.New(*btreeDegree)
 
-	// Layer 2 diagnostics (design §6): the flag is read once here; producers
-	// and the consumer then read the immutable package-level copy. Enabling
-	// turns on the ring's Layer-1 metrics (failure-path counters) too — the
-	// [stats] and final-block fields need them.
-	diagEnabled = *diagFlag
-	var diag *runDiag
-	if diagEnabled {
-		r.EnableMetrics()
-		diag = &runDiag{consumer: &consumerDiag{}}
-		runtime.ReadMemStats(&diag.memStart)
-	}
+	// Layer 2 diagnostics (design §6): setupDiagnostics reads the flag,
+	// enables the ring's Layer-1 metrics, and captures the memstats
+	// baseline. -diag=false returns nil (pure A/B baseline).
+	diag := setupDiagnostics(r)
 
 	// Create write config with strategy
 	writeConfig = ring.WriteConfig{
@@ -255,6 +248,12 @@ func run() int {
 	select {
 	case <-done:
 		shutdownDuration := time.Since(shutdownStart)
+		if *profileFlag != "" {
+			// Goroutine dump at shutdown whenever profiling is on (design
+			// §7.4) — the runner only profiles degraded cells, so this is
+			// what that machinery captures.
+			writeGoroutineDump(*profilePath)
+		}
 		if diagEnabled {
 			// Quiesced: all goroutines returned — safe for ReadMemStats and for
 			// the snapshot's plain consumer-side fields.
@@ -264,6 +263,11 @@ func run() int {
 		log.Printf("Clean shutdown completed in %v", shutdownDuration)
 	case <-time.After(shutdownTimeout):
 		log.Printf("WARNING: Shutdown timed out after %v, forcing exit", shutdownTimeout)
+		if *profileFlag != "" {
+			// The hung-shutdown case is the dump's diagnostic payload: the
+			// stacks below are what was still running.
+			writeGoroutineDump(*profilePath)
+		}
 		// Nil diag: a timed-out shutdown may still have a live consumer, and
 		// the consumer-owned plain fields must not be read concurrently.
 		printFinalStats(tree, nil)

@@ -54,7 +54,8 @@ type TestResultView struct {
 	// Phase 2 or ran with -diag=false.
 	LatencyP99Ns   uint64
 	LatencyP99     string // formatted; "—" when absent
-	Classification string // filled by the Phase 4 classifier; "—" until then
+	Classification string // advisory bottleneck diagnosis (Phase 4)
+	Evidence       []string
 	Diagnostics    *Diagnostics
 }
 
@@ -208,7 +209,14 @@ func (hr *HTMLReporter) convertTestResult(r TestResult) TestResultView {
 	if view.LatencyP99 == "" {
 		view.LatencyP99 = "—"
 	}
-	view.Classification = "—"
+
+	// Advisory classification (Phase 4, design §7.2): pure, never affects
+	// pass/fail; evidence renders in the per-case diagnostics row.
+	if r.Metrics != nil {
+		c := Classify(r.TestCase, r.Metrics)
+		view.Classification = fmt.Sprintf("%s (%s)", c.Name, confidenceLabel(c.Confidence))
+		view.Evidence = c.Evidence
+	}
 
 	if r.Error != nil {
 		view.ErrorMessage = r.Error.Error()
@@ -623,16 +631,17 @@ const reportTemplate = `<!DOCTYPE html>
                     <td class="deviation {{if gt (len .RateDeviation) 0}}{{if eq (index .RateDeviation 0) 43}}positive{{else}}negative{{end}}{{end}}">{{.RateDeviation}}</td>
                     <td>{{.DropRate}}</td>
                     <td>{{.ShutdownTime}}</td>
-                    <td>{{.LatencyP99}}{{if ne .Classification "—"}} · {{.Classification}}{{end}}</td>
+                    <td>{{.LatencyP99}} · {{.Classification}}</td>
                     <td><span class="status {{if .Passed}}pass{{else}}fail{{end}}">{{if .Passed}}✓ PASS{{else}}✗ FAIL{{end}}</span></td>
                 </tr>
-                {{if .Diagnostics}}
+                {{if or .Diagnostics .Evidence}}
                 <tr class="diag-row">
                     <td colspan="9" style="font-family: monospace; font-size: 0.75rem; color: var(--text-secondary); padding: 0.25rem 1rem;">
+                        {{range .Evidence}}classification: {{.}}<br>{{end}}{{if .Diagnostics}}
                         casFail={{.Diagnostics.CasFail}} slotContended={{.Diagnostics.SlotContended}} staleSnap={{.Diagnostics.StaleSnap}} fullRejected={{.Diagnostics.FullRejected}} writes={{.Diagnostics.Writes}} ·
                         wakes={{.Diagnostics.Wakes}} idle={{.Diagnostics.IdleWakes}} itemsP50={{.Diagnostics.ItemsP50}} itemsP99={{.Diagnostics.ItemsP99}} max={{.Diagnostics.MaxItems}} ·
                         p50={{.Diagnostics.LatencyP50Ns}}ns p99={{.Diagnostics.LatencyP99Ns}}ns p999={{.Diagnostics.LatencyP999Ns}}ns max={{.Diagnostics.LatencyMaxNs}}ns n={{.Diagnostics.LatencyN}} ·
-                        insertNs={{.Diagnostics.InsertNs}} trimNs={{.Diagnostics.TrimNs}} heap={{.Diagnostics.HeapBytes}}B gc={{.Diagnostics.GCCount}}/{{.Diagnostics.GCPauseNs}}ns
+                        insertNs={{.Diagnostics.InsertNs}} trimNs={{.Diagnostics.TrimNs}} heap={{.Diagnostics.HeapBytes}}B gc={{.Diagnostics.GCCount}}/{{.Diagnostics.GCPauseNs}}ns{{end}}
                     </td>
                 </tr>
                 {{end}}

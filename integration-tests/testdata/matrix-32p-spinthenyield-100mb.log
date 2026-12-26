@@ -1,0 +1,34 @@
+=== Test: S029 ===
+Config: 32p×100Mb/1450b/5ms/SpinThenYield
+Command: /home/das/Downloads/go-lock-free-ring/bin/ring [-producers=32 -rate=100.00 -packetSize=1450 -frequency=5 -duration=10s -btreeSize=4000 -debugLevel=3 -statsInterval=1 -ringShards=32 -strategy=SpinThenYield]
+Start: 2026-12-25T14:38:38-08:00
+End: 2026-12-25T14:38:48-08:00
+Duration: 10.06198102s
+Exit Code: 0
+
+=== STDOUT ===
+
+=== STDERR ===
+2026/12/25 14:38:38 GOMAXPROCS: 24 (default)
+2026/12/25 14:38:38 Using retry strategy: SpinThenYield
+2026/12/25 14:38:38 Ring size auto-calculated: 4096 (32 producers × 100.0 Mb/s, 5ms interval, 2.0x multiplier)
+2026/12/25 14:38:38 Starting: 32 producers @ 100.0 Mb/s, ring=4096/32 shards, strategy=SpinThenYield, btree max=4000, consumer every 5ms
+2026/12/25 14:38:39 [stats] inserted=52921 trimmed=48921 rate=593.69 Mb/s btree=4000 ring=3099/4096 produced=56020 dropped=229057
+2026/12/25 14:38:40 [stats] inserted=39000 trimmed=39000 rate=464.82 Mb/s btree=4000 ring=3096/4096 produced=95017 dropped=454717
+2026/12/25 14:38:41 [stats] inserted=52000 trimmed=52000 rate=604.54 Mb/s btree=4000 ring=2885/4096 produced=146806 dropped=682840
+2026/12/25 14:38:42 [stats] inserted=71000 trimmed=71000 rate=826.75 Mb/s btree=4000 ring=3082/4096 produced=218003 dropped=887250
+2026/12/25 14:38:43 [stats] inserted=76000 trimmed=76000 rate=878.33 Mb/s btree=4000 ring=3043/4096 produced=293964 dropped=1088137
+2026/12/25 14:38:44 [stats] inserted=46000 trimmed=46000 rate=530.96 Mb/s btree=4000 ring=3099/4096 produced=340020 dropped=1318674
+2026/12/25 14:38:45 [stats] inserted=70000 trimmed=70000 rate=818.67 Mb/s btree=4000 ring=3760/4096 produced=410681 dropped=1522348
+2026/12/25 14:38:46 [stats] inserted=66000 trimmed=66000 rate=756.01 Mb/s btree=4000 ring=3086/4096 produced=476007 dropped=1736178
+2026/12/25 14:38:47 [stats] inserted=72000 trimmed=72000 rate=838.87 Mb/s btree=4000 ring=3264/4096 produced=548185 dropped=1938376
+2026/12/25 14:38:48 [stats] inserted=61000 trimmed=61000 rate=711.79 Mb/s btree=4000 ring=3046/4096 produced=608967 dropped=2152375
+2026/12/25 14:38:48 Duration 10s reached, shutting down...
+2026/12/25 14:38:48 Shutdown signal received, waiting for goroutines...
+2026/12/25 14:38:48 Clean shutdown completed in 2.800665ms
+2026/12/25 14:38:48 === Final Statistics ===
+2026/12/25 14:38:48 Produced: 609360
+2026/12/25 14:38:48 Dropped:  2153547 (77.94%)
+2026/12/25 14:38:48 Consumed: 609360
+2026/12/25 14:38:48 Trimmed:  601921
+2026/12/25 14:38:48 BTree final size: 7439

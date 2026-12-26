@@ -274,6 +274,34 @@ func TestClassifyMatrixFixtures(t *testing.T) {
 		}
 	})
 
+	t.Run("fresh post-P2 hp5 fixture is consumer-drain-bound", func(t *testing.T) {
+		// D4.5 fresh-binary validation: the same 16p NextShard 200Mb/s
+		// cell as the pre-P2 fixture above, re-run on the isolated 2-core
+		// hp5 machine (2026-12-26, post-Phase-2 binary, GOMAXPROCS=2).
+		// With the Drain line present, the rule that could not evaluate on
+		// the pre-P2 log now closes: 1949 wakes/s × 1000 items × 1450 B
+		// ≈ 2262 Mb/s ≈ achieved — the consumer cadence is the ceiling.
+		m, err := ParseOutput(loadFixture(t, "ring-hp5-16p-nextshard-200mb-post-p2.log"))
+		if err != nil {
+			t.Fatalf("ParseOutput: %v", err)
+		}
+		if m.Diagnostics == nil {
+			t.Fatal("post-P2 hp5 log missing diagnostics")
+		}
+		tc := TestCase{
+			Strategy: testStrategyNextShard, Producers: 16, Rate: 200,
+			PacketSize: 1450, Duration: 10 * time.Second,
+			GOMAXPROCS: 2,
+		}
+		got := Classify(tc, m)
+		if got.Name != ClassConsumerDrainBound {
+			t.Fatalf("Classify = %q, want %q (evidence: %v)", got.Name, ClassConsumerDrainBound, got.Evidence)
+		}
+		if got.Confidence != ConfidenceHigh {
+			t.Errorf("confidence = %v, want high", got.Confidence)
+		}
+	})
+
 	t.Run("healthy post-P2 fixture stays undetermined", func(t *testing.T) {
 		m, err := ParseOutput(loadFixture(t, "ring-post-p2.log"))
 		if err != nil {

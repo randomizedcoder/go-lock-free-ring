@@ -306,6 +306,18 @@ Rules, ordered, each requiring the evidence named in parentheses:
 | `shard-imbalance` | max-shard casFail / median-shard casFail > 5 (per-shard spread is why ShardMetrics exists) |
 | `undetermined` | anything else — reported as such rather than guessed |
 
+Rule-order note (measured, 2026-12-26, isolated 2-core hp5): at extreme
+oversubscription (16–32 producers on 2 cores), the consumer-drain rule can
+fire *before* the spinner rule on a SpinThenYield case — correctly, because
+the starved consumer genuinely explains the achieved rate (wakeRate ×
+itemsPerWake × bytes matches within tolerance; idleWakes = 0; full batches).
+The order is deliberate: evidence-rich verdicts outrank the config-only
+spinner rule, and at 16× oversubscription both are simultaneously true —
+the same configuration classified spinner-starved in one run (tail ringLen
+below the rule's fraction) and consumer-drain-bound (confidence 1.00) in
+three consecutive re-runs. Both verdicts are real data; the spinner rule
+still fires alone on logs where consumer evidence cannot close.
+
 `Classification` is `{Name string, Confidence float64, Evidence []string}`;
 confidence is a fixed tag per rule (verified rules: high; hypotheses: low)
 *not* a computed probability — there is no honest model behind one, and a
@@ -334,15 +346,40 @@ A goroutine dump is captured at the degraded run's shutdown via
 ## 8. Overhead Budget and Measurement Protocol
 
 Each phase ships only after its row is measured; the table is updated with
-the measured numbers, not the estimates.
+the measured numbers, not the estimates. **All rows below are measured**
+(2026-12-26, isolated 2-core hp5, AMD Ryzen 5 PRO 2400G, Go 1.27.4/1.27.5,
+interleaved A/B, paired medians, `count=10`, benchstat; machine idle-gated,
+loadavg logged per step — `~/mq5`/`~/mq6` archives on hp5, scripts in the
+repository's measurement queue history).
 
-| Configuration | Budget (median, paired A/B) | Benchmarks |
-|---|---|---|
-| metrics off (default) | ≤ 2% and p ≥ 0.05 | `BenchmarkRingSingleShard`, `-4Shard`, `-32Shard`, `count=10`, benchstat |
-| metrics on | documented honestly, whatever it is; expectation ≤ 3% below the ceiling where failures are rare | same, plus `WriteWithBackoff` contention benchmarks |
-| metrics on allocations | 0 B/op, 0 allocs/op | same (`-benchmem`) |
-| Layer 2 harness | end-to-end achieved rate within noise of the recorded 2026-12 matrix (±1% on the 800/1600/3200 offered cells, 0 drops) | `make test-integration-highrate` re-run with diagnostics on |
-| Layer 2 latency stamp | `time.Now()` cost ~20–25ns on a ~800ns producer loop — verified within the above end-to-end row rather than micro-benched in isolation | (same) |
+| Configuration | Budget | Measured (root / v2) | Verdict |
+|---|---|---|---|
+| metrics off (default) | ≤ 2% and p ≥ 0.05 | Write +0.38% ~; TryRead −0.23% ~ (p=0.19–0.65); **WriteContention +4.1–4.2% (p=0.000)** — see below | Write/TryRead PASS; WriteContention **deviation, accepted with attribution** |
+| metrics on vs off | expectation ≤ 3% | root: all ~ (p=0.127–0.724); v2: +0.20/+0.49/+0.30% (SingleShard/4/32), MetricsContention ~ (p=0.639/0.190) | PASS — worst +0.49%, ~6× inside budget |
+| metrics on allocations | 0 B/op, 0 allocs/op | root 7.000→7.000 B/op (the `any` boxing, pre-existing), v2 0→0; allocs/op identical | PASS |
+| Layer 2 harness | end-to-end ±1% vs 2026-12 matrix, 0 drops | 800/1600/3200 offered cells: +0.08% / +0.04% / −0.16%, 0 drops (diag-on vs diag-off, D2.7) | PASS |
+| Layer 2 latency stamp | within the end-to-end row | covered by the D2.7 row above | PASS |
+
+**The WriteContention deviation, fully attributed.** The residual +3–4%
+(~0.8 ns/op on 2-core contention; 0% on every uncontended path) is the
+retry-loop instrumentation shape itself — three loop-carried failure
+counters that the design's opt-in-runtime decision (§2) places on the
+write path. Attribution chain, each step measured on hp5:
+
+1. **Batching** (failure counters in locals, one `flushFailures` per call;
+root+v2): WriteContention +3.47% base-vs-fix — metrics-pointer loads
+exonerated.
+2. **Padding** (shard struct 72→128 B, size-class alignment): +4.14% —
+alignment exonerated.
+3. **Probe** (baseline-shaped `write()` + Phase-1 fields + padding, no
+retry-loop counters): matched baseline exactly (p=0.566) — the counters'
+register pressure/shape is the cost; nothing else in Phase 2 is.
+
+The batching (fewer `rm` loads, guarded) and padding (defensive alignment)
+changes were kept: they are strict improvements and the probe isolates the
+remaining delta to the counters themselves, which cannot be removed without
+dropping a §7 diagnostic the design committed to. Root commit `c3ad226`
+carries the final shape; branch `metrics-hotpath-batching`.
 
 Protocol: interleaved A/B, paired medians, machine otherwise idle — the
 same discipline the P3.3 and padding analyses used. None of this is a CI

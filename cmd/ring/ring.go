@@ -27,6 +27,10 @@ import (
 type Packet struct {
 	Sequence uint64
 	Data     *[]byte
+	// EnqueuedAt is the UnixNano stamp taken immediately after a successful
+	// write returns (D2.1). The consumer's latency histogram is the delta
+	// against it. Overwritten on every pool reuse, so no reset is needed.
+	EnqueuedAt int64
 }
 
 // Less implements btree.Item interface for sorting by sequence number.
@@ -53,6 +57,7 @@ var (
 	profileFlag    = flag.String("profile", "", "Profiling mode (cpu, mem, allocs, heap, mutex, block, trace)")
 	profilePath    = flag.String("profilepath", ".", "Profile output directory")
 	debugLevel     = flag.Int("debugLevel", 3, "Log verbosity (0-7)")
+	diagFlag       = flag.Bool("diag", true, "Enable diagnostic instrumentation (latency/drain histograms, ring metrics; -diag=false for A/B baseline)")
 
 	// Strategy configuration flags
 	strategyFlag      = flag.String("strategy", "SleepBackoff", "Retry strategy: SleepBackoff, NextShard, RandomShard, AdaptiveBackoff, SpinThenYield, Hybrid")
@@ -185,6 +190,18 @@ func run() int {
 	// Create B-tree
 	tree := btree.New(*btreeDegree)
 
+	// Layer 2 diagnostics (design §6): the flag is read once here; producers
+	// and the consumer then read the immutable package-level copy. Enabling
+	// turns on the ring's Layer-1 metrics (failure-path counters) too — the
+	// [stats] and final-block fields need them.
+	diagEnabled = *diagFlag
+	var diag *runDiag
+	if diagEnabled {
+		r.EnableMetrics()
+		diag = &runDiag{consumer: &consumerDiag{}}
+		runtime.ReadMemStats(&diag.memStart)
+	}
+
 	// Create write config with strategy
 	writeConfig = ring.WriteConfig{
 		Strategy:           strategy,
@@ -202,7 +219,7 @@ func run() int {
 
 	// Start consumer FIRST (so it's ready when producers start)
 	wg.Add(1)
-	go consumer(ctx, &wg, r, tree, packetSizeU)
+	go consumer(ctx, &wg, r, tree, packetSizeU, diag)
 
 	// Start producers
 	var seq atomic.Uint64
@@ -238,15 +255,23 @@ func run() int {
 	select {
 	case <-done:
 		shutdownDuration := time.Since(shutdownStart)
+		if diagEnabled {
+			// Quiesced: all goroutines returned — safe for ReadMemStats and for
+			// the snapshot's plain consumer-side fields.
+			runtime.ReadMemStats(&diag.memEnd)
+			diag.snap = r.Metrics().Snapshot()
+		}
 		log.Printf("Clean shutdown completed in %v", shutdownDuration)
 	case <-time.After(shutdownTimeout):
 		log.Printf("WARNING: Shutdown timed out after %v, forcing exit", shutdownTimeout)
-		printFinalStats(tree)
+		// Nil diag: a timed-out shutdown may still have a live consumer, and
+		// the consumer-owned plain fields must not be read concurrently.
+		printFinalStats(tree, nil)
 		return 1
 	}
 
 	// Print final stats
-	printFinalStats(tree)
+	printFinalStats(tree, diag)
 	return 0
 }
 
@@ -293,6 +318,12 @@ func producer(ctx context.Context, wg *sync.WaitGroup, id uint64,
 			pktPool.Put(pkt)
 			droppedCount.Add(1)
 		} else {
+			if diagEnabled {
+				// Stamp on the success path producers already walk (D2.1): the
+				// consumer measures from here, so latency = queueing + drain,
+				// not pacing.
+				pkt.EnqueuedAt = time.Now().UnixNano()
+			}
 			producedCount.Add(1)
 		}
 
@@ -313,7 +344,7 @@ func producer(ctx context.Context, wg *sync.WaitGroup, id uint64,
 
 // consumer reads packets from the ring and inserts them into the B-tree.
 func consumer(ctx context.Context, wg *sync.WaitGroup,
-	r *ring.ShardedRing, tree *btree.BTree, packetSize uint64) {
+	r *ring.ShardedRing, tree *btree.BTree, packetSize uint64, diag *runDiag) {
 	defer wg.Done()
 
 	ticker := time.NewTicker(time.Duration(*frequencyMs) * time.Millisecond)
@@ -325,10 +356,29 @@ func consumer(ctx context.Context, wg *sync.WaitGroup,
 	var insertedThisPeriod, trimmedThisPeriod uint64
 	lastStatsTime := time.Now()
 
+	// trimOldest applies the rolling-window trim; split out so the diag
+	// branch can time it without touching the loop body.
+	trimOldest := func() {
+		for tree.Len() > *btreeSizeFlag {
+			oldest := tree.DeleteMin()
+			if oldest != nil {
+				pkt := oldest.(*Packet)
+				bufPool.Put(pkt.Data)
+				pkt.Data = nil
+				pktPool.Put(pkt)
+				trimmedThisPeriod++
+				trimmedCount.Add(1)
+			}
+		}
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
-			// Graceful shutdown: drain remaining items from ring
+			// Graceful shutdown: drain remaining items from ring. The cmd-level
+			// diagnostics deliberately do not instrument this path (shutdown
+			// drain latency is not steady-state signal; ring-level metrics
+			// still count the reads).
 			drained := drainRing(r, tree)
 			if *debugLevel >= 4 {
 				log.Printf("Consumer: drained %d remaining items", drained)
@@ -337,24 +387,27 @@ func consumer(ctx context.Context, wg *sync.WaitGroup,
 
 		case <-ticker.C:
 			items := r.ReadBatch(1000)
+			var insertStart time.Time
+			if diagEnabled {
+				diag.consumer.wake(len(items))
+				insertStart = time.Now()
+			}
 			for _, item := range items {
 				pkt := item.(*Packet)
+				if diagEnabled {
+					diag.consumer.latency.record(time.Now().UnixNano() - pkt.EnqueuedAt)
+				}
 				tree.ReplaceOrInsert(pkt)
 				insertedThisPeriod++
 				consumedCount.Add(1)
 			}
-
-			// Trim oldest if over capacity (rolling window)
-			for tree.Len() > *btreeSizeFlag {
-				oldest := tree.DeleteMin()
-				if oldest != nil {
-					pkt := oldest.(*Packet)
-					bufPool.Put(pkt.Data)
-					pkt.Data = nil
-					pktPool.Put(pkt)
-					trimmedThisPeriod++
-					trimmedCount.Add(1)
-				}
+			if diagEnabled {
+				diag.consumer.insertNs += time.Since(insertStart)
+				trimStart := time.Now()
+				trimOldest()
+				diag.consumer.trimNs += time.Since(trimStart)
+			} else {
+				trimOldest()
 			}
 
 		case <-statsTicker.C:
@@ -364,10 +417,24 @@ func consumer(ctx context.Context, wg *sync.WaitGroup,
 				bytesThisPeriod := insertedThisPeriod * packetSize
 				rateMbps := float64(bytesThisPeriod*8) / elapsed / 1_000_000
 
-				log.Printf("[stats] inserted=%d trimmed=%d rate=%.2f Mb/s btree=%d ring=%d/%d produced=%d dropped=%d",
+				// Trailing diag fields are appended so the pre-P2 format stays a
+				// prefix (the integration parser's regexes are unanchored).
+				diagSuffix := ""
+				if diagEnabled {
+					// Snapshot from the consumer goroutine that owns the plain
+					// consumer-side fields — safe by construction.
+					s := r.Metrics().Snapshot()
+					var casFail uint64
+					for _, sh := range s.Shards {
+						casFail += sh.CasFailures
+					}
+					diagSuffix = fmt.Sprintf(" casFail=%d fullReject=%d idleWakes=%d",
+						casFail, s.FullRejected, diag.consumer.idle)
+				}
+				log.Printf("[stats] inserted=%d trimmed=%d rate=%.2f Mb/s btree=%d ring=%d/%d produced=%d dropped=%d%s",
 					insertedThisPeriod, trimmedThisPeriod, rateMbps,
 					tree.Len(), r.Len(), r.Cap(),
-					producedCount.Load(), droppedCount.Load())
+					producedCount.Load(), droppedCount.Load(), diagSuffix)
 
 				lastStatsTime = now
 			}
@@ -526,8 +593,11 @@ func setupProfiler(mode, path string) interface{ Stop() } {
 	return profile.Start(profile.ProfilePath(path), profile.NoShutdownHook, p)
 }
 
-// printFinalStats outputs the final statistics.
-func printFinalStats(tree *btree.BTree) {
+// printFinalStats outputs the final statistics, followed by the Layer-2
+// diagnostic block when diag carries quiesced data. diag is nil when
+// diagnostics are disabled (-diag=false) or when shutdown timed out (a
+// live consumer owns those fields — see the shutdown-timeout path).
+func printFinalStats(tree *btree.BTree, diag *runDiag) {
 	produced := producedCount.Load()
 	dropped := droppedCount.Load()
 	consumed := consumedCount.Load()
@@ -545,4 +615,11 @@ func printFinalStats(tree *btree.BTree) {
 	log.Printf("Consumed: %d", consumed)
 	log.Printf("Trimmed:  %d", trimmed)
 	log.Printf("BTree final size: %d", tree.Len())
+
+	if diag == nil || diag.consumer == nil {
+		return
+	}
+	for _, line := range strings.Split(formatDiagStats(diag.consumer, diag.snap, diag.memStart, diag.memEnd), "\n") {
+		log.Println(line)
+	}
 }

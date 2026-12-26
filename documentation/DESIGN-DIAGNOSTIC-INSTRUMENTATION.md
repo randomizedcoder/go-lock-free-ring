@@ -2,6 +2,7 @@
 
 **Status**: Proposed
 **Date**: 2026-12-25
+**Implementation**: [PLAN-DIAGNOSTIC-INSTRUMENTATION.md](PLAN-DIAGNOSTIC-INSTRUMENTATION.md) (tasks, acceptance criteria, recorded deviations) · [STATUS-DIAGNOSTIC-INSTRUMENTATION.md](STATUS-DIAGNOSTIC-INSTRUMENTATION.md) (progress tracker)
 **Scope**: ring package (v1 + v2), `cmd/ring`, `data-generator` (read-only), `integration-tests`
 **Predecessor**: the "Future Work" section of [STRATEGY-TEST-ANALYSIS.md](STRATEGY-TEST-ANALYSIS.md), which this document replaces with an implementation-ready design.
 

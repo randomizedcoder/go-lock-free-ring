@@ -71,7 +71,7 @@ func BenchmarkMetricsContention(b *testing.B) {
 		enable bool
 	}{{"MetricsOff", false}, {"MetricsOn", true}} {
 		b.Run(mode.name, func(b *testing.B) {
-			r, err := NewShardedRing(1<<20, 1)
+			r, err := NewShardedRing(1<<24, 1)
 			if err != nil {
 				b.Fatalf("NewShardedRing: %v", err)
 			}

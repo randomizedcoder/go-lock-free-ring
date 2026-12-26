@@ -34,19 +34,21 @@ type shard[T any] struct {
 	idx uint64
 	// rm is the opt-in metrics container (nil unless EnableMetrics was
 	// called; see metrics.go). Atomic so a contract-violating late enable
-	// stays an undercount rather than a race: failure paths load it per
-	// retry iteration, the success path never touches it (A4).
+	// stays an undercount rather than a race: write failures batch in
+	// locals and load rm once per call at exit (flushFailures), so the
+	// un-failed success path never touches it (A4).
 	rm atomic.Pointer[Metrics[T]]
 
-	// Cache line padding (64 bytes typical cache line)
-	// Note: With []*shard (pointer array), each shard is heap-allocated separately,
-	// so padding has minimal impact (run: make bench-padding to verify).
-	// Kept as defensive measure for:
-	// - Future changes to allocation patterns
-	// - Platforms with different allocator behaviors
-	// - Embedded/contiguous allocation scenarios
-	// Can be removed to save ~40 bytes per shard if memory is constrained.
-	// _ [40]byte
+	// Cache line sizing: padded to exactly 128 bytes so Go's 128-byte
+	// size class places every shard allocation 64-byte aligned — the hot
+	// header (writePos/readPos at offsets 40-56) can never straddle a
+	// cache line. Measured neutral on hp5 (rotated A/B x10, benchstat):
+	// a probe build with the pre-metrics write loop plus this padding
+	// matched the baseline exactly, so alignment was exonerated as the
+	// WriteContention regression's cause — that cost is the retry-loop
+	// instrumentation itself (see write; same probe methodology as v1).
+	// Kept as a defensive guarantee for future allocation patterns.
+	_ [56]byte
 }
 
 // Ring is a sharded lock-free MPSC ring buffer storing values of type T.
@@ -143,6 +145,12 @@ func (r *Ring[T]) Write(producerID uint64, value T) bool {
 
 // write writes a value to the shard (lock-free)
 func (s *shard[T]) write(value T) bool {
+	// Failure-path metrics are batched in locals and flushed once at exit
+	// (flushFailures): with metrics off — the default — each failed attempt
+	// costs one register increment instead of an atomic pointer load per
+	// retry (see the v1 ring.go comment and design §8 row 1 for the
+	// measured motivation; same fix, same contract).
+	var stale, contended, casFail uint64
 	for {
 		// Full only when every claimed position is still unread. Checked BEFORE
 		// the slot's seq: a stale writePos whose slot seq was already advanced by
@@ -155,12 +163,13 @@ func (s *shard[T]) write(value T) bool {
 		if pos < readPos {
 			// Stale snapshot: the consumer already read past this pos — reload,
 			// or pos-readPos would underflow and report a phantom full ring.
-			if m := s.rm.Load(); m != nil {
-				m.shards[s.idx].staleSnapshots.Add(1)
-			}
+			stale++
 			continue
 		}
 		if pos-readPos >= s.size {
+			if stale|contended|casFail != 0 {
+				s.flushFailures(stale, contended, casFail)
+			}
 			if m := s.rm.Load(); m != nil {
 				m.fullRejected.Add(1)
 			}
@@ -174,9 +183,7 @@ func (s *shard[T]) write(value T) bool {
 		if seq != pos {
 			// Not full (checked above) — another writer claimed pos while we
 			// held a stale copy; reload and retry.
-			if m := s.rm.Load(); m != nil {
-				m.shards[s.idx].slotContended.Add(1)
-			}
+			contended++
 			continue
 		}
 
@@ -184,10 +191,12 @@ func (s *shard[T]) write(value T) bool {
 		// This ensures only ONE writer can claim any given position
 		if !atomic.CompareAndSwapUint64(&s.writePos, pos, pos+1) {
 			// Another writer claimed this position, retry
-			if m := s.rm.Load(); m != nil {
-				m.shards[s.idx].casFailures.Add(1)
-			}
+			casFail++
 			continue
+		}
+
+		if stale|contended|casFail != 0 {
+			s.flushFailures(stale, contended, casFail)
 		}
 
 		// Successfully claimed - now we have exclusive access to this slot
@@ -198,6 +207,26 @@ func (s *shard[T]) write(value T) bool {
 		atomic.StoreUint64(&sl.seq, pos+1)
 
 		return true
+	}
+}
+
+// flushFailures adds this call's batched failure counts to the shard's
+// metrics — one atomic load per write call, and only when a failure
+// actually occurred. Totals are exact at quiesce.
+func (s *shard[T]) flushFailures(stale, contended, casFail uint64) {
+	if stale == 0 && contended == 0 && casFail == 0 {
+		return
+	}
+	if m := s.rm.Load(); m != nil {
+		if stale > 0 {
+			m.shards[s.idx].staleSnapshots.Add(stale)
+		}
+		if contended > 0 {
+			m.shards[s.idx].slotContended.Add(contended)
+		}
+		if casFail > 0 {
+			m.shards[s.idx].casFailures.Add(casFail)
+		}
 	}
 }
 

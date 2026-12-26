@@ -1,6 +1,7 @@
 package ring
 
 import (
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -70,7 +71,7 @@ func BenchmarkMetricsContention(b *testing.B) {
 		enable bool
 	}{{"MetricsOff", false}, {"MetricsOn", true}} {
 		b.Run(mode.name, func(b *testing.B) {
-			r, err := NewRing[uint64](1<<20, 1)
+			r, err := NewRing[uint64](1<<24, 1)
 			if err != nil {
 				b.Fatalf("NewShardedRing: %v", err)
 			}
@@ -78,19 +79,31 @@ func BenchmarkMetricsContention(b *testing.B) {
 				r.EnableMetrics()
 			}
 			stop := make(chan struct{})
-			go func() {
-				buf := make([]uint64, 0, 4096)
-				for {
-					select {
-					case <-stop:
-						return
-					default:
+			// Two drainers per GOMAXPROCS: a single drainer starves on
+			// narrow machines (verified on a 2-core box — 2 RunParallel writers
+			// crowd it below the write rate, the 1M ring legitimately fills,
+			// and Write returns false mid-bench). One drainer per core only
+			// matches the writers on a knife edge (drain-per-core is roughly
+			// write-per-core, so a 50% share fills the ring at the margin —
+			// also verified failing on the 2-core box). Two per core gives the
+			// drain side clear headroom — the ring stays non-full on any
+			// width, preserving the bench's shape (CAS contention, not the
+			// full-reject path).
+			for g := 0; g < 2*runtime.GOMAXPROCS(0); g++ {
+				go func() {
+					buf := make([]uint64, 0, 4096)
+					for {
+						select {
+						case <-stop:
+							return
+						default:
+						}
+						if len(r.ReadBatchInto(buf, 4096)) == 0 {
+							time.Sleep(50 * time.Microsecond)
+						}
 					}
-					if len(r.ReadBatchInto(buf, 4096)) == 0 {
-						time.Sleep(50 * time.Microsecond)
-					}
-				}
-			}()
+				}()
+			}
 			var failed atomic.Bool
 			b.ReportAllocs()
 			b.ResetTimer()

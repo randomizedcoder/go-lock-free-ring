@@ -1,0 +1,28 @@
+2026/12/26 12:24:30 GOMAXPROCS: 2 (default)
+2026/12/26 12:24:30 Using retry strategy: NextShard
+2026/12/26 12:24:30 Ring size auto-calculated: 4096 (16 producers × 200.0 Mb/s, 5ms interval, 2.0x multiplier)
+2026/12/26 12:24:30 Starting: 16 producers @ 200.0 Mb/s, ring=4096/16 shards, strategy=NextShard, btree max=4000, consumer every 5ms
+2026/12/26 12:24:31 [stats] inserted=150895 trimmed=146895 rate=1749.62 Mb/s btree=4000 ring=4096/4096 produced=154991 dropped=0 casFail=357 fullReject=9298939 idleWakes=0
+2026/12/26 12:24:32 [stats] inserted=201000 trimmed=201000 rate=2331.34 Mb/s btree=4000 ring=3096/4096 produced=354991 dropped=0 casFail=1166 fullReject=20745325 idleWakes=0
+2026/12/26 12:24:33 [stats] inserted=200000 trimmed=200000 rate=2318.68 Mb/s btree=4000 ring=3096/4096 produced=554991 dropped=0 casFail=2021 fullReject=32437365 idleWakes=0
+2026/12/26 12:24:34 [stats] inserted=200000 trimmed=200000 rate=2320.33 Mb/s btree=4000 ring=2096/4096 produced=753991 dropped=0 casFail=2797 fullReject=43919784 idleWakes=0
+2026/12/26 12:24:35 [stats] inserted=200000 trimmed=200000 rate=2319.16 Mb/s btree=4000 ring=3096/4096 produced=954991 dropped=0 casFail=3662 fullReject=56123863 idleWakes=0
+2026/12/26 12:24:36 [stats] inserted=200000 trimmed=200000 rate=2320.12 Mb/s btree=4000 ring=3096/4096 produced=1154991 dropped=0 casFail=4525 fullReject=68170764 idleWakes=0
+2026/12/26 12:24:37 [stats] inserted=200000 trimmed=200000 rate=2321.60 Mb/s btree=4000 ring=3096/4096 produced=1354991 dropped=0 casFail=5289 fullReject=79532845 idleWakes=0
+2026/12/26 12:24:38 [stats] inserted=200000 trimmed=200000 rate=2318.24 Mb/s btree=4000 ring=2096/4096 produced=1553991 dropped=0 casFail=6124 fullReject=91451106 idleWakes=0
+2026/12/26 12:24:39 [stats] inserted=200000 trimmed=200000 rate=2320.80 Mb/s btree=4000 ring=2662/4096 produced=1754557 dropped=0 casFail=6978 fullReject=102859640 idleWakes=0
+2026/12/26 12:24:40 Duration 10s reached, shutting down...
+2026/12/26 12:24:40 Shutdown signal received, waiting for goroutines...
+2026/12/26 12:24:40 Clean shutdown completed in 6.223034ms
+2026/12/26 12:24:40 === Final Statistics ===
+2026/12/26 12:24:40 Produced: 1952007
+2026/12/26 12:24:40 Dropped:  0 (0.00%)
+2026/12/26 12:24:40 Consumed: 1951991
+2026/12/26 12:24:40 Trimmed:  1944895
+2026/12/26 12:24:40 BTree final size: 7096
+2026/12/26 12:24:40 === Diagnostic Statistics ===
+2026/12/26 12:24:40 Metrics: writes=1952007 casFail=7848 slotContended=2429 staleSnap=0 fullRejected=114134957 reads=1951991
+2026/12/26 12:24:40 Drain: wakes=1949 idle=0 itemsP50=1000 itemsP99=1000 maxItems=1000
+2026/12/26 12:24:40 Latency ns: p50=5612972 p99=66426576 p999=110034592 max=110034592 n=1948895
+2026/12/26 12:24:40 Consumer: insertNs=565195807 trimNs=279847813 heapBytes=18648928 gcCount=3 gcPauseNs=110598
+2026/12/26 12:24:40 Shards: casFail=455,485,481,522,484,494,538,501,497,495,469,392,572,474,474,515 slotContended=136,147,167,155,160,140,145,185,164,168,127,146,136,158,143,152

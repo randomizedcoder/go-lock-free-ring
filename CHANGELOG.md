@@ -22,11 +22,16 @@ Generics module. Same diagnostics suite as v1.1.0, typed.
   drain counters (reads, drainWakeups, drainIdle), per-write latency
   percentiles (p50/p99/p999/max), per-shard failure counters, and a drain
   batch histogram. Zero allocations on the instrumented paths.
-- The `v2/vX.Y.Z` tag convention (this release); `v2/v2.0.0` was
-  backfilled at the original v2.0.0 commit so `go get …/v2@v2.0.0`
-  resolves through the module proxy. The earlier plain `v2.0.0` tag is
-  inert for module resolution (a v2 tag does not apply to the root
-  module path) and remains only as the GitHub release anchor.
+- The `vX.Y.Z` tag convention for the nested v2 module (plain tags, as
+  v2.0.0 always was). Verified: the module proxy resolves
+  `go get …/v2@vX.Y.Z` against the plain tag (its `.info` for v2.0.0
+  carries `"Ref":"refs/tags/v2.0.0"`), while the `v2/vX.Y.Z` nested-prefixed
+  form is refused (`unknown revision`). Plain `v2.x` tags do not pollute
+  the root module's version list — a v2 tag is invalid for the root
+  module path, and the proxy filters it out (verified: root list shows
+  only v1.x despite `v2.0.0` existing). `v2/v2.0.0` and `v2/v2.1.0` are
+  also pushed as belt-and-braces for tooling that enumerates the nested
+  form.
 
 ### Performance
 

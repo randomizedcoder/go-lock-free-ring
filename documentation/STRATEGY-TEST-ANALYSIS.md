@@ -133,16 +133,6 @@ The 2025-12-27 analysis listed five candidate bottlenecks. Measured:
    absolute-target pacing rewrite; producers now hit offered rates
    exactly (+0.00%) below the ceiling.
 
-## Future Work (diagnostic instrumentation)
-
-The design for the instrumentation ideas below — per-write latency
-percentiles, CAS-failure and backoff counters per shard, consumer drain
-histograms, automatic pprof capture, and the isolating test matrices — is
-specified in [DESIGN-DIAGNOSTIC-INSTRUMENTATION.md](DESIGN-DIAGNOSTIC-INSTRUMENTATION.md)
-(phases, APIs, overhead budgets, and acceptance criteria). The strategy
-comparison report (`-report`) already aggregates per-case throughput and
-drop rate.
-
 ## Scaling Matrices on a 2-Core Machine (2026-12-26, hp5)
 
 The three one-axis scaling testsets from the diagnostic design (§9) were
@@ -231,3 +221,35 @@ classifier (design §7.2) resolves.
 Artifacts: `~/mq5` on hp5 (`d55-{contention,shard,consumer}-run.txt`, load
 logs, auto-profiles for degraded cells); classification runs D4.5 in
 `~/mq2`–`~/mq6`; overhead A/Bs in `~/mq`–`~/mq6`.
+
+## Future Work
+
+Everything the original instrumentation design called for is implemented
+and measured: per-write latency percentiles, CAS-failure and backoff
+counters per shard, consumer drain histograms, automatic pprof capture of
+degraded cells, the bottleneck classifier, the `-report` aggregation, and
+the isolating test matrices — overhead budgets in
+[DESIGN-DIAGNOSTIC-INSTRUMENTATION.md](DESIGN-DIAGNOSTIC-INSTRUMENTATION.md)
+§8, the measured matrices in the section above.
+
+What the instrumentation *found* is the forward roadmap:
+
+1. **Verify the shard-scaling collapse mechanism.** The 64-shard
+   stay-on-shard collapse (10–18% of expected) is recorded with measured
+   curves but only a labeled hypothesis for its mechanism (per-shard fill
+   pressure vs. consumer scan cost — the ring and consumer are identical in
+   every cell, so the split follows from where retries concentrate writes).
+   The auto-profiled degraded cells (`~/mq5` pprof captures on hp5) hold
+   the evidence; a future analysis reads them and settles it.
+2. **Fix it if confirmed.** Candidates: a shard-occupancy hint so
+   `ReadBatchInto` can skip empty shards without walking them (bitmap or
+   non-empty counter, maintained on the write path), guidance or
+   auto-sizing for `RingShards` on narrow machines, or a shard-moving
+   fallback inside the stay-on-shard strategies when full-reject storms
+   are detected.
+3. **Classifier refinement at extreme oversubscription.** The §7.2
+   rule-order note (consumer-drain-bound masking spinner-starved at 16×
+   oversubscription, both evidence-backed) could become an explicit
+   compound verdict once more machines contribute runs.
+4. **More machine classes.** The matrices now cover 24-core and 2-core;
+   the wide middle (4–16 cores) is where most deployments live.

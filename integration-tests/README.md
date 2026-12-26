@@ -672,7 +672,29 @@ test-strategy-contention:
 
 test-strategy-throughput:
 	go test -v -count=1 -run TestStrategyComparison ./integration-tests/ -args -testset=strategy-throughput
+
+# Phase 5 scaling matrices (diagnostics plan D5.1–D5.3). One swept axis per
+# set, everything else fixed. Run on an idle machine: results feed
+# STRATEGY-TEST-ANALYSIS (measured numbers only).
+test-contention-scaling:
+	go test -v -count=1 -run TestStrategyComparison ./integration-tests/ -args -testset=contention-scaling
+
+test-shard-scaling:
+	go test -v -count=1 -run TestStrategyComparison ./integration-tests/ -args -testset=shard-scaling
+
+test-consumer-scaling:
+	go test -v -count=1 -run TestStrategyComparison ./integration-tests/ -args -testset=consumer-scaling
 ```
+
+**Scaling testsets** (Phase 5 diagnostics plan, `make test-contention-scaling`
+/ `test-shard-scaling` / `test-consumer-scaling`, ~5 min each, 24 cases per
+set — all 6 strategies × 4 cells, 10s per case):
+
+| Testset | Swept axis | Fixed | Question it answers |
+|---------|-----------|-------|--------------------|
+| `contention-scaling` | producers 4/8/16/32 (rate 100/50/25/12.5 Mb/s per producer) | total 400 Mb/s, f=5ms, shards=producers | Does write-side contention scale with producer count at constant load? The 32p cell is the verified spinner-starvation shape. |
+| `shard-scaling` | RingShards 8/16/32/64 | 8p×100 Mb/s, f=5ms | Does per-shard casFail spread (the `Shards:` line) change with shard count — is imbalance structural? |
+| `consumer-scaling` | Frequency 5/10/20/50 ms | 16p×100 Mb/s (1600 offered), 16 shards | The ceiling-vs-cadence curve: ReadBatch(1000)×wakes/s predicts ~2320/1160/580/232 Mb/s drain ceilings. |
 
 ## Usage Examples
 

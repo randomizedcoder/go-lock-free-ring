@@ -502,4 +502,112 @@ func init() {
 	PredefinedTestSets["strategy-standard"] = GenerateStrategyTestCases(DefaultStrategyTestMatrixConfig())
 	PredefinedTestSets["strategy-contention"] = GenerateStrategyTestCases(ContentionStrategyTestMatrixConfig())
 	PredefinedTestSets["strategy-throughput"] = GenerateStrategyTestCases(HighThroughputStrategyTestConfig())
+	PredefinedTestSets["contention-scaling"] = ContentionScalingTestCases()
+	PredefinedTestSets["shard-scaling"] = ShardScalingTestCases()
+	PredefinedTestSets["consumer-scaling"] = ConsumerScalingTestCases()
+}
+
+// scalingTestCase is the shared builder for the Phase 5 scaling testsets
+// (plan D5.1–D5.3): one swept axis per set, everything else fixed, so a
+// result difference across a set is attributable to that axis.
+func scalingTestCase(id int, strategy string, producers int, rate float64,
+	frequencyMs, shards int, duration time.Duration, btreeSize int, axis string) TestCase {
+	return TestCase{
+		ID:         fmt.Sprintf("S%03d", id),
+		Name:       fmt.Sprintf("%s: %dp×%gMb f=%dms sh=%d", axis, producers, rate, frequencyMs, shards),
+		Producers:  producers,
+		Rate:       rate,
+		PacketSize: 1450,
+		Frequency:  frequencyMs,
+		Duration:   duration,
+		RingSize:   0, // auto-calculate
+		RingShards: shards,
+		BTreeSize:  btreeSize,
+		Strategy:   strategy,
+		GOMAXPROCS: 0,
+	}
+}
+
+// ContentionScalingTestCases (plan D5.1) holds total offered load constant
+// at 400 Mb/s while producer count — and with it write-side contention —
+// scales: 4p×100 / 8p×50 / 16p×25 / 32p×12.5, all strategies, 10s cases.
+// 400 Mb/s is far below the ~2320 Mb/s consumer ceiling, so consumer drain
+// cannot mask write-side effects; the 32p cell is the verified
+// spinner-starvation shape on a 24-thread machine.
+func ContentionScalingTestCases() []TestCase {
+	cells := []struct {
+		producers int
+		rate      float64
+	}{
+		{4, 100}, {8, 50}, {16, 25}, {32, 12.5},
+	}
+	tests := make([]TestCase, 0, len(cells)*len(AllStrategies))
+	id := 1
+	for _, strategy := range AllStrategies {
+		for _, c := range cells {
+			tests = append(tests, scalingTestCase(id, strategy, c.producers, c.rate,
+				5, nextPowerOf2(c.producers), 10*time.Second, 2000, "contention"))
+			id++
+		}
+	}
+	return tests
+}
+
+// ShardScalingTestCases (plan D5.2) sweeps shard count with load fixed at
+// 8p×100 Mb/s: RingShards 8/16/32/64, all strategies, 10s cases. The
+// per-shard casFail spread (Shards: line) is the measurement this set
+// exists for — whether imbalance is structural or an artifact of count.
+func ShardScalingTestCases() []TestCase {
+	shards := []int{8, 16, 32, 64}
+	tests := make([]TestCase, 0, len(shards)*len(AllStrategies))
+	id := 1
+	for _, strategy := range AllStrategies {
+		for _, sh := range shards {
+			tests = append(tests, scalingTestCase(id, strategy, 8, 100,
+				5, sh, 10*time.Second, 2000, "shard"))
+			id++
+		}
+	}
+	return tests
+}
+
+// ConsumerScalingTestCases (plan D5.3) sweeps consumer wake cadence with
+// load fixed at 16p×100 Mb/s (1600 Mb/s offered): Frequency 5/10/20/50 ms,
+// all strategies, 10s cases. ReadBatch(1000) × wakes/s × 1450B predicts
+// drain ceilings of ~2320/1160/580/232 Mb/s — the ceiling-vs-cadence curve.
+func ConsumerScalingTestCases() []TestCase {
+	frequencies := []int{5, 10, 20, 50}
+	tests := make([]TestCase, 0, len(frequencies)*len(AllStrategies))
+	id := 1
+	for _, strategy := range AllStrategies {
+		for _, f := range frequencies {
+			tests = append(tests, scalingTestCase(id, strategy, 16, 100,
+				f, 16, 10*time.Second, 4000, "consumer"))
+			id++
+		}
+	}
+	return tests
+}
+
+// strategyTestSet resolves a -testset name for TestStrategyComparison to
+// its cases; names outside the strategy/scaling sets fall back to
+// strategy-quick (the pre-existing behavior — e.g. -testset=quick must not
+// silently run the functional quick set under the strategy runner).
+func strategyTestSet(name string) []TestCase {
+	strategySets := map[string]bool{
+		"strategy-quick":      true,
+		"strategy-standard":   true,
+		"strategy-contention": true,
+		"strategy-throughput": true,
+		"contention-scaling":  true,
+		"shard-scaling":       true,
+		"consumer-scaling":    true,
+	}
+	if strategySets[name] {
+		if tests, ok := GetPredefinedTestSet(name); ok {
+			return tests
+		}
+	}
+	tests, _ := GetPredefinedTestSet("strategy-quick")
+	return tests
 }

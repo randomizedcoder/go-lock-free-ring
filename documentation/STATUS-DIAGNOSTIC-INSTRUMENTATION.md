@@ -103,6 +103,35 @@ when one is available. Allocation counts from that run remain valid
 evidence (they are load-independent): identical B/op and allocs/op between
 baseline and branch on every benchmark.
 
+**Re-run procedure** (D1.8, requires 1-min load average < ~3 for the whole
+run, ~15 min):
+
+```bash
+# Row 1 — baseline (main) vs this branch, interleaved per run to cancel drift:
+git worktree add --detach /tmp/metrics-baseline main
+for i in $(seq 10); do
+  (cd /tmp/metrics-baseline && GOFLAGS=-buildvcs=false go test -run XXX \
+    -bench '^(BenchmarkWrite|BenchmarkTryRead|BenchmarkWriteContention)$' \
+    -benchmem -count=1 . >> /tmp/base-v1.txt)
+  (cd <branch-worktree> && GOFLAGS=-buildvcs=false go test -run XXX \
+    -bench '^(BenchmarkWrite|BenchmarkTryRead|BenchmarkWriteContention)$' \
+    -benchmem -count=1 . >> /tmp/new-v1.txt)
+done
+GOFLAGS=-buildvcs=false go run golang.org/x/perf/cmd/benchstat@latest /tmp/base-v1.txt /tmp/new-v1.txt
+
+# Row 2 — on vs off, same binary (Off/On sub-benches interleave within each count):
+GOFLAGS=-buildvcs=false go test -run XXX -bench 'BenchmarkWrite(SingleShard|4Shards|32Shards)$|BenchmarkMetricsContention' \
+  -benchmem -count=10 . | tee /tmp/pairs.txt
+grep MetricsOff /tmp/pairs.txt > /tmp/off.txt; grep MetricsOn /tmp/pairs.txt > /tmp/on.txt
+GOFLAGS=-buildvcs=false go run golang.org/x/perf/cmd/benchstat@latest /tmp/off.txt /tmp/on.txt
+
+# v2 mirrors both (typed rings; `go -C v2` for the branch runs).
+```
+
+Verdicts: row 1 ≤ 2% median delta with p ≥ 0.05 on every benchmark; row 2
+documented as measured; row 3 asserts 0 B/op / 0 allocs/op deltas between
+variants. Record results here and fill design §8.
+
 ## Decisions log
 
 | ID | Decision | Rationale | Date | Task |

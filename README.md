@@ -318,6 +318,20 @@ func (r *ShardedRing) ReadBatch(maxItems int) []any
 - Returns a slice of items read (may be empty if ring is empty)
 - More efficient for batch processing scenarios
 
+```go
+func (r *ShardedRing) EnableMetrics()
+func (r *ShardedRing) Metrics() *Metrics
+func (m *Metrics) Snapshot() MetricsSnapshot
+```
+
+- Opt-in contention and drain counters (`Metrics()` returns `nil` until
+  `EnableMetrics` is called once, immediately after construction)
+- `Snapshot()` reports per-shard CAS failures, slot contention, stale
+  snapshots, full rejections, reads, and per-wake drain saturation
+- `Writes` is derived at snapshot time (`Reads + Len`) so the write success
+  path carries no metrics work; failure paths pay one nil check when
+  disabled — see
+  [documentation/DESIGN-DIAGNOSTIC-INSTRUMENTATION.md](documentation/DESIGN-DIAGNOSTIC-INSTRUMENTATION.md)
 
 ---
 

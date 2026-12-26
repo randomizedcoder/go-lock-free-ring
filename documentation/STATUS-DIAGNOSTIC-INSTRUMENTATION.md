@@ -9,11 +9,11 @@ Legend: ⬜ Not started · 🔄 In progress (note the branch) · ✅ Done (PR +
 evidence) · ⏸ Blocked (reason) · 🔀 Amended (changed scope, rationale) ·
 ❌ Dropped (rationale)
 
-Overall: **0 of 32 tasks done** · no phase started · last updated 2026-12-25
+Overall: **7 of 32 tasks done** · Phase 1 in progress (code complete, overhead measurement pending an idle machine) · last updated 2026-12-25
 
 | Phase | Tasks | Done | Status |
 |-------|-------|------|--------|
-| 1 — Ring metrics (v1+v2) | 9 | 0 | ⬜ |
+| 1 — Ring metrics (v1+v2) | 9 | 7 | 🔄 D1.8 blocked on machine availability (see measurements) |
 | 2 — Harness instrumentation | 7 | 0 | ⬜ |
 | 3 — Parser and report | 4 | 0 | ⬜ |
 | 4 — Classification and auto-profile | 6 | 0 | ⬜ |
@@ -25,15 +25,15 @@ Overall: **0 of 32 tasks done** · no phase started · last updated 2026-12-25
 
 | ID | Task | Status | Date | PR/commit | Evidence/notes |
 |----|------|--------|------|-----------|----------------|
-| D1.1 | `metrics.go`: `RingMetrics`/`ShardMetrics`/`MetricsSnapshot`/`Snapshot` (both modules) | ⬜ | — | — | — |
-| D1.2 | `EnableMetrics`/`Metrics` API (A1 semantics) + failure-path hooks + design §5.2 update | ⬜ | — | — | — |
-| D1.3 | `Writer.Backoffs()` (both modules) | ⬜ | — | — | — |
-| D1.4 | v2 parity mirror | ⬜ | — | — | — |
-| D1.5 | Exactness + `-race` invariants tests | ⬜ | — | — | — |
-| D1.6 | Fuzz oracle extensions (metrics-enabled) | ⬜ | — | — | — |
-| D1.7 | `metrics_bench_test.go` on/off variants | ⬜ | — | — | — |
-| D1.8 | Overhead measurement (§8 rows 1–3) + fill design table | ⬜ | — | — | — |
-| D1.9 | Phase gates | ⬜ | — | — | — |
+| D1.1 | `metrics.go`: `RingMetrics`/`ShardMetrics`/`MetricsSnapshot`/`Snapshot` (both modules) | ✅ | 2026-12-25 | this PR | `metrics.go`, `v2/metrics.go` — type landed as `Metrics` / `Metrics[T]` (revive rename, decision A5); `ShardMetrics` padded to one 64-byte line |
+| D1.2 | `EnableMetrics`/`Metrics` API (A1 semantics) + failure-path hooks + design §5.2 update | ✅ | 2026-12-25 | this PR | hooks at all four `shard.write` failure returns + `TryRead`/`ReadBatchInto`; design §5.2 rewritten for A1 + A4 (success path literally untouched); tests: double-enable panics, late-enable undercounts |
+| D1.3 | `Writer.Backoffs()` (both modules) | ✅ | 2026-12-25 | this PR | returns the native `int32` (decision A6); per-episode semantics asserted (fail→3, success→0, Reset→0) |
+| D1.4 | v2 parity mirror | ✅ | 2026-12-25 | this PR | `v2/metrics.go`, hooks in `v2/ring.go`, `v2/writer.go`; full v2 suite + `-race` green |
+| D1.5 | Exactness + `-race` invariants tests | ✅ | 2026-12-25 | this PR | `metrics_test.go` ×2: deterministic exact counters; pigeonhole asserts `fullRejected == N−1` **exactly** — casFailures has no honest lower bound without controlling interleaving (deviation from plan wording, recorded here); monotonic snapshots + `Writes == Reads + Len` under `-race` |
+| D1.6 | Fuzz oracle extensions (metrics-enabled) | ✅ | 2026-12-25 | this PR | `FuzzWriteDrain` gains exact per-round accounting (`checkDrainMetrics`); `FuzzConcurrentMPSC` gains quiesced invariants at both exits (`checkMPSCMetrics`); both modules, corpus + 10–15s fuzz runs clean, incl. `-race` |
+| D1.7 | `metrics_bench_test.go` on/off variants | ✅ | 2026-12-25 | this PR | `BenchmarkWrite{Single,4,32}Shard/{MetricsOff,MetricsOn}` + `BenchmarkMetricsContention/{Off,On}` in both modules; identical B/op and allocs/op between variants (the 7 B/op is the benchmark's own `any` boxing, present in both; absent in v2's typed benches) |
+| D1.8 | Overhead measurement (§8 rows 1–3) + fill design table | 🔄 | — | — | **First run discarded** — machine contaminated by an unrelated workload (load average 61; 17× python + tshark + a nix go bootstrap); within-run degradation (TryRead 63.7→96.2 ns/op across iterations) and physically implausible deltas (+96% for one nil-check on a single-threaded path). Protocol requires an idle machine; re-run pending |
+| D1.9 | Phase gates | 🔄 | — | — | vet/race/golangci ×2 tiers/gosec: green both modules (local). `nix flake check -L`: via this PR's CI job; local re-run deferred with D1.8 (machine loaded) |
 
 ## Phase 2 — Harness instrumentation (D2.1–D2.7)
 
@@ -94,6 +94,44 @@ command alongside each result.
 | 4 | Layer 2 end-to-end | ±1% vs 2026-12 matrix (800/1600/3200 cells), 0 drops | — | — | — |
 | 5 | latency stamp cost | covered by row 4 | — | — | — |
 
+A 2026-12-25 baseline-vs-branch run was **discarded without recording**:
+the machine was running an unrelated workload (load average 61) and the
+samples degrade within the run — deltas of +96% (single-threaded `TryRead`)
+and −73% (`WriteContention`, ±113%) are physically implausible for the
+diff (nil-check loads). The protocol requires an idle machine; D1.8 re-runs
+when one is available. Allocation counts from that run remain valid
+evidence (they are load-independent): identical B/op and allocs/op between
+baseline and branch on every benchmark.
+
+**Re-run procedure** (D1.8, requires 1-min load average < ~3 for the whole
+run, ~15 min):
+
+```bash
+# Row 1 — baseline (main) vs this branch, interleaved per run to cancel drift:
+git worktree add --detach /tmp/metrics-baseline main
+for i in $(seq 10); do
+  (cd /tmp/metrics-baseline && GOFLAGS=-buildvcs=false go test -run XXX \
+    -bench '^(BenchmarkWrite|BenchmarkTryRead|BenchmarkWriteContention)$' \
+    -benchmem -count=1 . >> /tmp/base-v1.txt)
+  (cd <branch-worktree> && GOFLAGS=-buildvcs=false go test -run XXX \
+    -bench '^(BenchmarkWrite|BenchmarkTryRead|BenchmarkWriteContention)$' \
+    -benchmem -count=1 . >> /tmp/new-v1.txt)
+done
+GOFLAGS=-buildvcs=false go run golang.org/x/perf/cmd/benchstat@latest /tmp/base-v1.txt /tmp/new-v1.txt
+
+# Row 2 — on vs off, same binary (Off/On sub-benches interleave within each count):
+GOFLAGS=-buildvcs=false go test -run XXX -bench 'BenchmarkWrite(SingleShard|4Shards|32Shards)$|BenchmarkMetricsContention' \
+  -benchmem -count=10 . | tee /tmp/pairs.txt
+grep MetricsOff /tmp/pairs.txt > /tmp/off.txt; grep MetricsOn /tmp/pairs.txt > /tmp/on.txt
+GOFLAGS=-buildvcs=false go run golang.org/x/perf/cmd/benchstat@latest /tmp/off.txt /tmp/on.txt
+
+# v2 mirrors both (typed rings; `go -C v2` for the branch runs).
+```
+
+Verdicts: row 1 ≤ 2% median delta with p ≥ 0.05 on every benchmark; row 2
+documented as measured; row 3 asserts 0 B/op / 0 allocs/op deltas between
+variants. Record results here and fill design §8.
+
 ## Decisions log
 
 | ID | Decision | Rationale | Date | Task |
@@ -101,7 +139,14 @@ command alongside each result.
 | A1 | `EnableMetrics`: double-enable panics; enable-after-traffic documented as undercount-only | First-use detection needs a per-success store — violates "success path untouched" and §8 row 1 | 2026-12-25 | D1.2 |
 | Q2 | Drain histogram = exact counts `[1001]uint64` | 8 KB, exact P50/P99/max, no interpolation; resolves design §13 Q2 | 2026-12-25 | D2.3 |
 | A3 | Auto-profile bound = 10 degraded-cell re-runs per suite | Makes design §7.4's "bounded" explicit; excess cells listed as `not-reprofiled` | 2026-12-25 | D4.3 |
+| A4 | `Writes` is derived in `Snapshot` as `Reads + Len`, not counted on the success path | A locked add per successful write would dominate the §8 row-2 budget; the derivation is exact at quiesce (the harness prints metrics only at shutdown) and makes "success path untouched" literally true. Exact even for pre-enable writes (Len is enable-independent) | 2026-12-25 | D1.1/D1.2 |
+| A5 | Type renamed `RingMetrics` → `Metrics` (`Metrics[T]` in v2) | revive: `ring.RingMetrics` stutters; fixed in source per repo rules, design + plan updated | 2026-12-25 | D1.1 |
+| A6 | `Writer.Backoffs()` returns `int32`, not `uint32` | gosec G115 (int32→uint32 conversion); returning the counter's native type is the honest fix — no dead guard branch, no suppression | 2026-12-25 | D1.3 |
 
 ## Change log
 
-- 2026-12-25 — Plan and status documents created; nothing implemented yet.
+- 2026-12-25 — Phase 1 code complete (D1.1–D1.7): metrics API + hooks in
+  both modules, exact/race/pigeonhole tests, fuzz-oracle extensions,
+  on/off benchmark pairs. All lint tiers + gosec clean. D1.8 overhead
+  measurement pending an idle machine (first run discarded — contamination
+  documented above). Decisions A4–A6 recorded.

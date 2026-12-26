@@ -29,6 +29,15 @@ type shard struct {
 	writePos uint64 // Next position to claim for writing
 	readPos  uint64 // Next position to read from
 
+	// idx is this shard's index, set at construction; used only to
+	// attribute metrics (s.rm → Metrics.shards[s.idx]).
+	idx uint64
+	// rm is the opt-in metrics container (nil unless EnableMetrics was
+	// called; see metrics.go). Atomic so a contract-violating late enable
+	// stays an undercount rather than a race: failure paths load it per
+	// retry iteration, the success path never touches it (A4).
+	rm atomic.Pointer[Metrics]
+
 	// Cache line padding (64 bytes typical cache line)
 	// Note: With []*shard (pointer array), each shard is heap-allocated separately,
 	// so padding has minimal impact (run: make bench-padding to verify).
@@ -45,7 +54,8 @@ type ShardedRing struct {
 	shards         []*shard
 	numShards      uint64
 	mask           uint64
-	readStartShard uint64 // Rotating start position for fair shard reading (single consumer, no atomic needed)
+	readStartShard uint64                  // Rotating start position for fair shard reading (single consumer, no atomic needed)
+	metrics        atomic.Pointer[Metrics] // nil unless EnableMetrics (metrics.go)
 }
 
 // NewShardedRing creates a new sharded ring buffer.
@@ -82,6 +92,7 @@ func NewShardedRing(totalCapacity uint64, numShards uint64) (*ShardedRing, error
 			buffer:   buffer,
 			size:     shardCapacity,
 			sizeMask: shardCapacity - 1,
+			idx:      i,
 		}
 	}
 
@@ -124,9 +135,15 @@ func (s *shard) write(value any) bool {
 		if pos < readPos {
 			// Stale snapshot: the consumer already read past this pos — reload,
 			// or pos-readPos would underflow and report a phantom full ring.
+			if m := s.rm.Load(); m != nil {
+				m.shards[s.idx].staleSnapshots.Add(1)
+			}
 			continue
 		}
 		if pos-readPos >= s.size {
+			if m := s.rm.Load(); m != nil {
+				m.fullRejected.Add(1)
+			}
 			return false
 		}
 		sl := &s.buffer[pos&s.sizeMask]
@@ -137,6 +154,9 @@ func (s *shard) write(value any) bool {
 		if seq != pos {
 			// Not full (checked above) — another writer claimed pos while we
 			// held a stale copy; reload and retry.
+			if m := s.rm.Load(); m != nil {
+				m.shards[s.idx].slotContended.Add(1)
+			}
 			continue
 		}
 
@@ -144,6 +164,9 @@ func (s *shard) write(value any) bool {
 		// This ensures only ONE writer can claim any given position
 		if !atomic.CompareAndSwapUint64(&s.writePos, pos, pos+1) {
 			// Another writer claimed this position, retry
+			if m := s.rm.Load(); m != nil {
+				m.shards[s.idx].casFailures.Add(1)
+			}
 			continue
 		}
 
@@ -169,6 +192,9 @@ func (r *ShardedRing) TryRead() (any, bool) {
 	for i := uint64(0); i < r.numShards; i++ {
 		idx := (start + i) & r.mask
 		if val, ok := r.shards[idx].tryRead(); ok {
+			if m := r.metrics.Load(); m != nil {
+				m.reads++
+			}
 			return val, true
 		}
 	}
@@ -242,6 +268,13 @@ func (r *ShardedRing) ReadBatchInto(buf []any, maxItems int) []any {
 		}
 	}
 
+	if m := r.metrics.Load(); m != nil {
+		m.drainWakeups++
+		m.reads += uint64(len(result))
+		if len(result) == 0 {
+			m.drainIdle++
+		}
+	}
 	return result
 }
 

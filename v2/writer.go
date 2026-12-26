@@ -326,6 +326,15 @@ func (w *Writer[T]) Reset() {
 	w.state.warmupRemaining = 0
 }
 
+// Backoffs returns the number of backoff cycles this writer has performed
+// since the last successful write or Reset — the per-episode budget P1.1
+// established (backoffCount is reset by onSuccess, so it never accumulates
+// across successful writes). It is atomic because the writer's failure
+// path writes it and other goroutines (tests, monitoring) may read it.
+func (w *Writer[T]) Backoffs() int32 {
+	return w.state.backoffCount.Load()
+}
+
 // WriteWithBackoff writes a value with configurable retry and backoff behavior
 // according to config.Strategy (defaulting to SleepBackoff for the zero value).
 // It tries MaxRetries times, sleeps for BackoffDuration, and repeats.

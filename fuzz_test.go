@@ -100,9 +100,11 @@ func FuzzWriteDrain(f *testing.F) {
 	f.Add(uint8(3), uint8(64), uint8(5), uint64(1<<63)) // max pid: shard = pid & mask
 	f.Fuzz(func(t *testing.T, numShards, totalCapacity, rounds uint8, producerID uint64) {
 		r, tc := validFuzzRing(t, numShards, totalCapacity)
+		r.EnableMetrics() // D1.6: exact counter oracle (single goroutine, deterministic)
 		ns := r.NumShards()
 		size := tc / ns // per-shard capacity: Write's failure contract is per shard
-		for round := 0; round <= int(rounds%8); round++ {
+		R := int(rounds%8) + 1
+		for round := 0; round < R; round++ {
 			// Phase A — single producer: its shard fills after exactly `size`
 			// writes; one more must fail; drain is strict FIFO.
 			for i := uint64(0); i < size; i++ {
@@ -153,7 +155,41 @@ func FuzzWriteDrain(f *testing.F) {
 				t.Fatalf("round %d: Len()=%d when empty, want 0", round, got)
 			}
 		}
+
+		// D1.6: every event of every round is accounted exactly.
+		checkDrainMetrics(t, r, R, size, tc)
 	})
+}
+
+// checkDrainMetrics asserts FuzzWriteDrain's exact per-round accounting:
+// Phase A does size writes + 1 full rejection + size reads; Phase B does tc
+// writes and tc reads. Single goroutine ⇒ no CAS losses, no reload loops,
+// and TryRead only ⇒ no drain wakeups (D1.6).
+func checkDrainMetrics(t *testing.T, r *ShardedRing, rounds int, size, tc uint64) {
+	t.Helper()
+	s := r.Metrics().Snapshot()
+	want := uint64(rounds) * (size + tc)
+	if s.Writes != want {
+		t.Fatalf("Writes=%d, want %d", s.Writes, want)
+	}
+	if s.Reads != want {
+		t.Fatalf("Reads=%d, want %d", s.Reads, want)
+	}
+	if s.FullRejected != uint64(rounds) {
+		t.Fatalf("FullRejected=%d, want %d (one per round)", s.FullRejected, rounds)
+	}
+	if s.DrainWakeups != 0 || s.DrainIdle != 0 {
+		t.Fatalf("drain counters without ReadBatchInto: wakeups=%d idle=%d", s.DrainWakeups, s.DrainIdle)
+	}
+	var casFail, slotCont, stale uint64
+	for _, sh := range s.Shards {
+		casFail += sh.CasFailures
+		slotCont += sh.SlotContended
+		stale += sh.StaleSnapshots
+	}
+	if casFail != 0 || slotCont != 0 || stale != 0 {
+		t.Fatalf("single-goroutine contention: casFail=%d slotContended=%d staleSnapshots=%d", casFail, slotCont, stale)
+	}
 }
 
 func FuzzReadBatchInto(f *testing.F) {
@@ -412,6 +448,7 @@ func FuzzConcurrentMPSC(f *testing.F) {
 		if err != nil {
 			t.Fatalf("NewShardedRing(%d, %d): %v", perShard*int(ns), ns, err)
 		}
+		r.EnableMetrics() // D1.6: quiesced invariants (verified at both exits)
 
 		var wg sync.WaitGroup
 		producersDone := make(chan struct{})
@@ -441,6 +478,7 @@ func FuzzConcurrentMPSC(f *testing.F) {
 						if seen != total {
 							t.Fatalf("drained %d values, want %d (loss)", seen, total)
 						}
+						checkMPSCMetrics(t, r, total)
 						return
 					}
 					checkMPSCValue(t, v, next)
@@ -454,7 +492,29 @@ func FuzzConcurrentMPSC(f *testing.F) {
 			}
 		}
 		<-producersDone
+		checkMPSCMetrics(t, r, total)
 	})
+}
+
+// checkMPSCMetrics asserts the quiesced metrics invariants of
+// FuzzConcurrentMPSC: on an over-provisioned ring every write succeeds and
+// is eventually consumed, so Writes == Reads == total, nothing was
+// full-rejected, and the ring is empty (D1.6).
+func checkMPSCMetrics(t *testing.T, r *ShardedRing, total int) {
+	t.Helper()
+	s := r.Metrics().Snapshot()
+	if s.Writes != uint64(total) {
+		t.Fatalf("metrics: Writes=%d, want %d", s.Writes, total)
+	}
+	if s.Reads != uint64(total) {
+		t.Fatalf("metrics: Reads=%d, want %d (every value consumed)", s.Reads, total)
+	}
+	if s.FullRejected != 0 {
+		t.Fatalf("metrics: FullRejected=%d on a non-full ring, want 0", s.FullRejected)
+	}
+	if got := r.Len(); got != 0 {
+		t.Fatalf("metrics: Len()=%d after draining all %d values", got, total)
+	}
 }
 
 func checkMPSCValue(t *testing.T, v any, next []uint64) {

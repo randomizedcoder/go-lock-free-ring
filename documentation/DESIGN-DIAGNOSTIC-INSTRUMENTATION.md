@@ -81,9 +81,9 @@ those questions, with an explicit observer-effect budget.
 
 ```
 ┌────────────────────────── Layer 1: ring package (v1 + v2) ─────────────────────┐
-│ RingMetrics (opt-in): atomic counters on the *failure* paths of shard.write     │
+│ Metrics (opt-in): atomic counters on the *failure* paths of shard.write     │
 │   casFail / staleSnapshot / slotContended / fullRejected / writes / reads       │
-│ API: r.EnableMetrics() before first use; r.Metrics() (*RingMetrics | nil)       │
+│ API: r.EnableMetrics() before first use; r.Metrics() (*Metrics | nil)       │
 ├────────────────────────── Layer 2: harness (cmd/ring) ──────────────────────────┤
 │ Producer side:  Packet.EnqueuedAt (ns) stamped on write-return (free)           │
 │ Consumer side:  latency log2-histogram, drain histogram, btree/trim timing     
@@ -111,7 +111,7 @@ the event is global:
 
 | Counter | Scope | Incremented at (ring.go, `shard.write`) |
 |---|---|---|
-| `Writes` | global | successful return (claimed + stored) |
+| `Writes` | global (derived) | **Derived in `Snapshot` as `Reads + Len`** (amendment A4, added at implementation): counting it on the success return would cost a locked add per write; the derivation is exact at quiesce |
 | `CasFailures` | per shard | `CompareAndSwapUint64` returns false (the third `continue`) |
 | `SlotContended` | per shard | `seq != pos` reload loop (the second `continue`) |
 | `StaleSnapshot` | per shard | `pos < readPos` reload loop (the first `continue`) |
@@ -139,35 +139,39 @@ type ShardMetrics struct {
 	staleSnapshots atomic.Uint64
 }
 
-// RingMetrics is returned by (*ShardedRing).Metrics(); nil unless
+// Metrics is returned by (*ShardedRing).Metrics(); nil unless
 // EnableMetrics() was called before first use.
-type RingMetrics struct {
+type Metrics struct {
 	shards []ShardMetrics // len == numShards; indexed by shard
 
-	writes         atomic.Uint64
-	fullRejected   atomic.Uint64
-	reads          uint64 // single consumer (doc.go contract); plain is deliberate
-	drainWakeups   uint64
-	drainIdle      uint64
+	fullRejected  atomic.Uint64
+	reads         uint64 // single consumer (doc.go contract); plain is deliberate
+	drainWakeups  uint64
+	drainIdle     uint64
 }
 
-func (r *ShardedRing) EnableMetrics()          // idempotent; panics if called after first write (see below)
-func (r *ShardedRing) Metrics() *RingMetrics    // nil when disabled
-func (m *RingMetrics) Snapshot() MetricsSnapshot // consistent copy for reporting
+func (r *ShardedRing) EnableMetrics()          // idempotent; panics on double-enable (amendment A1)
+func (r *ShardedRing) Metrics() *Metrics    // nil when disabled
+func (m *Metrics) Snapshot() MetricsSnapshot // consistent copy; Writes is derived (A4)
 ```
 
 `EnableMetrics` must precede all traffic so `Metrics()` can return a stable
-pointer (the harness calls it right after construction). Panicking on late
-calls converts a silent-metrics bug into a loud one; the single
-`atomic.Bool` it needs is set once, before any concurrent access, and
-thereafter only read — the hot-path check remains a load of a bool that is
-permanently false in the default configuration.
+pointer (the harness calls it right after construction). Per amendment A1
+(recorded with D1.2 in the status doc): double-enable **panics** (detected
+for free by the failed CompareAndSwap on the nil metrics pointer); enabling
+after traffic is safe but undercounts — failure paths skip a nil pointer, so
+earlier events are missed and never double-counted. Detecting first use
+would require a store on every successful write, which the success path must
+not pay. In v2 the container is `Metrics[T]` (it carries a typed
+back-reference for the derived `Writes`).
 
-The hot-path cost when **disabled** (the default): the failure paths test
-one nil pointer (`r.metrics == nil`) and skip; the success path is
-untouched. When **enabled**: each failure iteration pays one atomic add on
-a line the contending writers already ping-pong (they have just lost a CAS
-on this shard); we do not add atomics to any uncontended store.
+The hot-path cost when **disabled** (the default): the failure paths and
+`TryRead`'s success return test one nil pointer and skip; `shard.write`'s
+success path carries **no metrics work at all** — `Writes` is derived in
+`Snapshot` (amendment A4), so this holds literally, not approximately. When
+**enabled**: each failure iteration pays one atomic add on a line the
+contending writers already ping-pong (they have just lost a CAS on this
+shard); no atomics are added to any uncontended store.
 
 ### 5.3 Why not inside `shard`?
 
@@ -185,8 +189,9 @@ atomically. Add:
 
 ```go
 // Writer.Backoffs returns the number of backoff cycles this writer has
-// performed since creation (0 when metrics were never enabled).
-func (w *Writer) Backoffs() uint32
+// performed since the last successful write or Reset (the per-episode
+// budget P1.1 established — backoffCount is reset by onSuccess).
+func (w *Writer) Backoffs() int32
 ```
 
 `Writer` is harness-owned; this exposes data the harness currently drops.
@@ -258,7 +263,7 @@ New final block (always printed; one key=value per line, stable keys):
 
 ```
 === Diagnostic Statistics ===
-RingMetrics: writes=… casFail=… slotContended=… staleSnap=… fullRejected=… reads=…
+Metrics: writes=… casFail=… slotContended=… staleSnap=… fullRejected=… reads=…
 Drain: wakes=… idle=… itemsP50=… itemsP99=… maxItems=…
 Latency ns: p50=… p99=… p999=… max=… n=…
 Consumer: insertNs=… trimNs=… heapBytes=… gcCount=… gcPauseNs=…

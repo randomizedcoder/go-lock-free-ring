@@ -9,7 +9,7 @@ Legend: ⬜ Not started · 🔄 In progress (note the branch) · ✅ Done (PR +
 evidence) · ⏸ Blocked (reason) · 🔀 Amended (changed scope, rationale) ·
 ❌ Dropped (rationale)
 
-Overall: **21 of 32 tasks done** · Phases 1–2 code-complete (D1.8/D1.9, D2.7, D4.2-fresh-fixture, D4.5 measurements pending an idle machine — load 17–29 on 24 cores) · Phase 3 complete · last updated 2026-12-25
+Overall: **26 of 32 tasks done** · All five phases code-complete · Measurements pending an idle machine (load 17–29 on 24 cores): D1.8/D1.9 overhead, D2.7 end-to-end budget, D4.2 fresh fixture + D4.5 classification runs, D5.5 scaling-matrix results · last updated 2026-12-25
 
 | Phase | Tasks | Done | Status |
 |-------|-------|------|--------|
@@ -71,12 +71,12 @@ Overall: **21 of 32 tasks done** · Phases 1–2 code-complete (D1.8/D1.9, D2.7,
 
 | ID | Task | Status | Date | PR/commit | Evidence/notes |
 |----|------|--------|------|-----------|----------------|
-| D5.1 | `contention-scaling` testset + make target | ⬜ | — | — | — |
-| D5.2 | `shard-scaling` testset + make target | ⬜ | — | — | — |
-| D5.3 | `consumer-scaling` testset + make target | ⬜ | — | — | — |
-| D5.4 | Docs (integration-tests/README, Makefile) | ⬜ | — | — | — |
-| D5.5 | Run all three; dated results into STRATEGY-TEST-ANALYSIS.md | ⬜ | — | — | — |
-| D5.6 | Phase gates | ⬜ | — | — | — |
+| D5.1 | `contention-scaling` testset + make target | ✅ | 2026-12-25 | PR #18 | `ContentionScalingTestCases()`: 4p×100/8p×50/16p×25/32p×12.5 (constant 400 Mb/s), 6 strategies × 4 cells = 24 cases, 10s each, f=5ms, shards=producers; `TestContentionScalingSet` pins the sweep |
+| D5.2 | `shard-scaling` testset + make target | ✅ | 2026-12-25 | PR #18 | `ShardScalingTestCases()`: 8p×100 Mb/s, RingShards 8/16/32/64, 24 cases; per-shard casFail spread is the measurement (Shards line); `TestShardScalingSet` |
+| D5.3 | `consumer-scaling` testset + make target | ✅ | 2026-12-25 | PR #18 | `ConsumerScalingTestCases()`: 16p×100 Mb/s, Frequency 5/10/20/50 ms, 24 cases (predicted ceilings 2320/1160/580/232 Mb/s); `TestConsumerScalingSet` |
+| D5.4 | Docs (integration-tests/README, Makefile) | ✅ | 2026-12-25 | PR #18 | `make test-{contention,shard,consumer}-scaling` + .PHONY + help; README gains the scaling-testsets table (swept axis / fixed / question answered); NOT wired to CI per plan (smoothness-flake precedent) |
+| D5.5 | Run all three; dated results into STRATEGY-TEST-ANALYSIS.md | 🔄 | — | — | Deferred: needs an idle machine (same gate as D1.8/D4.5; load 17–29 on 24 cores at time of writing). Procedure: `make test-contention-scaling && make test-shard-scaling && make test-consumer-scaling` sequentially on an idle machine; append dated sections with method + measured numbers only — SpinThenYield cliff as a curve (contention set), ceiling-vs-cadence as a curve (consumer set), per-shard spread vs shard count (shard set) |
+| D5.6 | Phase gates | ✅ | 2026-12-25 | PR #18 | vet/tests (-short)/golangci ×2 tiers/gosec (0 issues, 1 known nosec) green; `nix flake check -L` via this PR's CI. `strategyTestSet` helper preserves the strategy runner's fallback semantics (pinned by `TestScalingSetsRegistered`) |
 
 ---
 

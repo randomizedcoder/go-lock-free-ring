@@ -8,7 +8,7 @@
 .PHONY: test-v2 test-v2-race bench-v2
 .PHONY: test-integration test-integration-smoke test-integration-standard test-integration-full test-integration-unit
 .PHONY: test-integration-profile test-integration-profile-all test-integration-profile-200mbps test-integration-profile-400mbps test-integration-report
-.PHONY: test-strategy-quick test-strategy-standard test-strategy-contention test-strategy-throughput
+.PHONY: test-strategy-quick test-strategy-standard test-strategy-contention test-strategy-throughput test-contention-scaling test-shard-scaling test-consumer-scaling
 
 # Benchmark targets
 .PHONY: bench bench-short bench-cpu bench-mem bench-pattern bench-falsesharing bench-padding
@@ -135,6 +135,21 @@ test-strategy-contention: build-cmd
 # High-throughput strategy comparison (~20 min): all strategies × high load
 test-strategy-throughput: build-cmd
 	go test -v -timeout=60m -count=1 -run TestStrategyComparison ./integration-tests/ -args -testset=strategy-throughput -report
+
+# Phase 5 scaling matrices (diagnostics plan D5.1–D5.3; run on an idle
+# machine — results feed STRATEGY-TEST-ANALYSIS, measured numbers only):
+
+# Contention scaling (~5 min): 400 Mb/s constant total, 4/8/16/32 producers
+test-contention-scaling: build-cmd
+	go test -v -timeout=30m -count=1 -run TestStrategyComparison ./integration-tests/ -args -testset=contention-scaling -report
+
+# Shard scaling (~5 min): 8p×100 Mb/s, RingShards 8/16/32/64
+test-shard-scaling: build-cmd
+	go test -v -timeout=30m -count=1 -run TestStrategyComparison ./integration-tests/ -args -testset=shard-scaling -report
+
+# Consumer scaling (~5 min): 16p×100 Mb/s, Frequency 5/10/20/50 ms
+test-consumer-scaling: build-cmd
+	go test -v -timeout=30m -count=1 -run TestStrategyComparison ./integration-tests/ -args -testset=consumer-scaling -report
 
 # Run the example command with defaults for 5 seconds
 run-cmd: build-cmd
@@ -300,6 +315,9 @@ help:
 	@echo "  test-strategy-standard   - Standard comparison (~5 min)"
 	@echo "  test-strategy-contention - Contention test with GOMAXPROCS (~15 min)"
 	@echo "  test-strategy-throughput - High-throughput comparison (~20 min)"
+	@echo "  test-contention-scaling  - Phase 5: 400 Mb/s constant, 4/8/16/32 producers (~5 min)"
+	@echo "  test-shard-scaling      - Phase 5: 8p×100 Mb/s, RingShards 8/16/32/64 (~5 min)"
+	@echo "  test-consumer-scaling    - Phase 5: 16p×100 Mb/s, Frequency 5/10/20/50 ms (~5 min)"
 	@echo ""
 	@echo "Benchmark:"
 	@echo "  bench          - Run all benchmarks"

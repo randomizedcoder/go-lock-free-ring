@@ -533,20 +533,7 @@ func TestStrategyComparison(t *testing.T) {
 	}
 
 	// Get test cases based on test set
-	var tests []TestCase
-	switch *testSet {
-	case "strategy-quick":
-		tests, _ = GetPredefinedTestSet("strategy-quick")
-	case "strategy-standard":
-		tests, _ = GetPredefinedTestSet("strategy-standard")
-	case "strategy-contention":
-		tests, _ = GetPredefinedTestSet("strategy-contention")
-	case "strategy-throughput":
-		tests, _ = GetPredefinedTestSet("strategy-throughput")
-	default:
-		// Default to strategy-quick
-		tests, _ = GetPredefinedTestSet("strategy-quick")
-	}
+	tests := strategyTestSet(*testSet)
 
 	if len(tests) == 0 {
 		t.Fatal("No test cases to run")

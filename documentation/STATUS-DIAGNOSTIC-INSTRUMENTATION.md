@@ -9,7 +9,7 @@ Legend: ⬜ Not started · 🔄 In progress (note the branch) · ✅ Done (PR +
 evidence) · ⏸ Blocked (reason) · 🔀 Amended (changed scope, rationale) ·
 ❌ Dropped (rationale)
 
-Overall: **7 of 32 tasks done** · Phase 1 in progress (code complete, overhead measurement pending an idle machine) · last updated 2026-12-25
+Overall: **13 of 32 tasks done** · Phase 1 code-complete (D1.8/D1.9 overhead measurement pending an idle machine) · Phase 2 code-complete (D2.7 end-to-end budget likewise deferred; same idle-machine gate) · last updated 2026-12-25
 
 | Phase | Tasks | Done | Status |
 |-------|-------|------|--------|
@@ -39,13 +39,13 @@ Overall: **7 of 32 tasks done** · Phase 1 in progress (code complete, overhead 
 
 | ID | Task | Status | Date | PR/commit | Evidence/notes |
 |----|------|--------|------|-----------|----------------|
-| D2.1 | `Packet.EnqueuedAt` + producer stamp | ⬜ | — | — | — |
-| D2.2 | `nsHist` + boundary tests | ⬜ | — | — | — |
-| D2.3 | Consumer histograms/counters (drain = exact counts, Q2) | ⬜ | — | — | — |
-| D2.4 | Output lines + `-diag=false` (format freeze) | ⬜ | — | — | — |
-| D2.5 | Pre-P2 + post-P2 fixtures into `integration-tests/testdata/` | ⬜ | — | — | ⚠ pre-P2 fixture must be captured **before** the Phase 2 merge |
-| D2.6 | cmd golden test | ⬜ | — | — | — |
-| D2.7 | End-to-end budget (§8 rows 4–5) + phase gates | ⬜ | — | — | — |
+| D2.1 | `Packet.EnqueuedAt` + producer stamp | ✅ | 2026-12-25 | PR #15 | `cmd/ring/ring.go`: stamped on write-success path only (latency = queueing + drain, not pacing); pool reuse overwrites, no reset; negative deltas clamped (wall-clock step guard, tested) |
+| D2.2 | `nsHist` + boundary tests | ✅ | 2026-12-25 | PR #15 | `cmd/ring/diagnostics.go` (64-bucket log2 + exact max/n); `TestNsBucketBoundaries`/`…PercentileExact`: p0 = bucket floor, p≥1 = exact max, single-bucket uniform p50/p25 exact by construction |
+| D2.3 | Consumer histograms/counters (drain = exact counts, Q2) | ✅ | 2026-12-25 | PR #15 | `consumerDiag`: latency `nsHist`, drain `[1001]uint64`, wakes/idle/maxItems, insertNs/trimNs; `TestConsumerDiagWakeAndDrainPercentile` exact incl. rank-boundary cases |
+| D2.4 | Output lines + `-diag=false` (format freeze) | ✅ | 2026-12-25 | PR #15 | `[stats]` gains trailing `casFail=%d fullReject=%d idleWakes=%d` (pre-P2 format stays a prefix — verified against `statsRe` on the live line); final block per design §6.3; `-diag=false` verified: 0 diagnostic lines in a 3s run; shutdown-timeout path skips the block (live consumer owns plain fields) |
+| D2.5 | Pre-P2 + post-P2 fixtures into `integration-tests/testdata/` | ✅ | 2026-12-25 | PR #15 | `ring-pre-p2.log` captured from a **current-main build** (`32a1761`, pre-P2 by definition) **before** the Phase 2 merge; `ring-post-p2.log` from the Phase 2 branch build. Both: `/tmp/ring-{pre,post}p2` binary, `-producers=4 -rate=10 -ringShards=4 -frequency=10 -btreeSize=2000 -duration=3s`, defaults otherwise (debugLevel 3, diag on for post-P2) |
+| D2.6 | cmd golden test | ✅ | 2026-12-25 | PR #15 | `TestFormatDiagStatsGolden` pins `formatDiagStats` to `cmd/ring/testdata/diag_block.golden` (regenerate with `go test ./cmd/ring -run TestFormatDiagStatsGolden -args -update`); `TestPrintFinalStatsDiagSuppression` pins the nil-diag contract |
+| D2.7 | End-to-end budget (§8 rows 4–5) + phase gates | 🔄 | — | — | Code complete; measurement deferred with D1.8 (machine load avg ~36; procedure in this doc §“Deferred D1.8 re-run”). Gates: vet/race (cmd)/golangci ×2 tiers/gosec green locally; both modules' suites green; `nix flake check -L` via this PR's CI |
 
 ## Phase 3 — Parser and report (D3.1–D3.4)
 

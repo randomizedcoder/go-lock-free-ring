@@ -1,0 +1,21 @@
+2026/12/25 18:13:09 GOMAXPROCS: 24 (default)
+2026/12/25 18:13:09 Using retry strategy: SleepBackoff
+2026/12/25 18:13:09 Ring size auto-calculated: 128 (4 producers × 10.0 Mb/s, 10ms interval, 2.0x multiplier)
+2026/12/25 18:13:09 Starting: 4 producers @ 10.0 Mb/s, ring=128/4 shards, strategy=SleepBackoff, btree max=2000, consumer every 10ms
+2026/12/25 18:13:10 [stats] inserted=3455 trimmed=1455 rate=40.04 Mb/s btree=2000 ring=0/128 produced=3455 dropped=0 casFail=0 fullReject=0 idleWakes=0
+2026/12/25 18:13:11 [stats] inserted=3449 trimmed=3449 rate=40.01 Mb/s btree=2000 ring=0/128 produced=6904 dropped=0 casFail=0 fullReject=0 idleWakes=0
+2026/12/25 18:13:12 Duration 3s reached, shutting down...
+2026/12/25 18:13:12 [stats] inserted=3445 trimmed=3445 rate=39.97 Mb/s btree=2000 ring=2/128 produced=10351 dropped=0 casFail=0 fullReject=0 idleWakes=0
+2026/12/25 18:13:12 Shutdown signal received, waiting for goroutines...
+2026/12/25 18:13:12 Clean shutdown completed in 1.025831ms
+2026/12/25 18:13:12 === Final Statistics ===
+2026/12/25 18:13:12 Produced: 10351
+2026/12/25 18:13:12 Dropped:  0 (0.00%)
+2026/12/25 18:13:12 Consumed: 10351
+2026/12/25 18:13:12 Trimmed:  8349
+2026/12/25 18:13:12 BTree final size: 2002
+2026/12/25 18:13:12 === Diagnostic Statistics ===
+2026/12/25 18:13:12 Metrics: writes=10351 casFail=0 slotContended=0 staleSnap=0 fullRejected=0 reads=10351
+2026/12/25 18:13:12 Drain: wakes=300 idle=0 itemsP50=36 itemsP99=36 maxItems=37
+2026/12/25 18:13:12 Latency ns: p50=5008203 p99=10569450 p999=10569450 max=10569450 n=10349
+2026/12/25 18:13:12 Consumer: insertNs=4103358 trimNs=2390849 heapBytes=4054536 gcCount=1 gcPauseNs=408580

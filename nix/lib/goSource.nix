@@ -11,6 +11,11 @@
 # (.golangci.yml, .golangci-comprehensive.yml) plus statix.toml (the Nix
 # lint check's scope configuration).
 #
+# Also kept: everything under any testdata/ directory, whatever the
+# extension — Go tests read fixtures from testdata at runtime (cmd/ring's
+# .golden pins, integration-tests' committed .log fixtures), so a build
+# without them fails its own unit checks.
+#
 { lib, src }:
 let
   root = toString src;
@@ -39,11 +44,14 @@ let
     let
       rel = lib.removePrefix "${root}/" (toString path);
       base = baseNameOf rel;
+      # Fixture files live in testdata/ at any depth; the Go toolchain
+      # ignores such directories during builds, but tests read them.
+      inTestdata = builtins.elem "testdata" (lib.splitString "/" rel);
     in
     if type == "directory" then
       !(builtins.elem rel dropDirs)
     else
-      builtins.elem base keepFiles || lib.hasSuffix ".go" base;
+      inTestdata || builtins.elem base keepFiles || lib.hasSuffix ".go" base;
 in
 lib.cleanSourceWith {
   inherit src;

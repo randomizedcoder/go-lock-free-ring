@@ -25,6 +25,9 @@ type ParsedMetrics struct {
 	DropRate  float64
 	BTreeSize int
 
+	// Layer-2 diagnostics; nil when absent (pre-Phase-2 log or -diag=false)
+	Diagnostics *Diagnostics
+
 	// Shutdown timing
 	ShutdownDuration time.Duration
 
@@ -46,6 +49,40 @@ type IntervalStat struct {
 	Dropped  uint64
 }
 
+// Diagnostics holds the Layer-2 diagnostic block (cmd/ring, design §6.3).
+// ParsedMetrics.Diagnostics is nil when the log predates Phase 2 or was run
+// with -diag=false — consumers must nil-check.
+type Diagnostics struct {
+	// Metrics: writes=… casFail=… slotContended=… staleSnap=… fullRejected=… reads=…
+	Writes        uint64
+	CasFail       uint64
+	SlotContended uint64
+	StaleSnap     uint64
+	FullRejected  uint64
+	Reads         uint64
+
+	// Drain: wakes=… idle=… itemsP50=… itemsP99=… maxItems=…
+	Wakes     uint64
+	IdleWakes uint64
+	ItemsP50  int
+	ItemsP99  int
+	MaxItems  int
+
+	// Latency ns: p50=… p99=… p999=… max=… n=…
+	LatencyP50Ns  uint64
+	LatencyP99Ns  uint64
+	LatencyP999Ns uint64
+	LatencyMaxNs  uint64
+	LatencyN      uint64
+
+	// Consumer: insertNs=… trimNs=… heapBytes=… gcCount=… gcPauseNs=…
+	InsertNs  uint64
+	TrimNs    uint64
+	HeapBytes uint64
+	GCCount   uint64
+	GCPauseNs uint64
+}
+
 // Regular expressions for parsing
 var (
 	// Ring size auto-calculated: 128 (4 producers × 10.0 Mb/s, 10ms interval, 2.0x multiplier)
@@ -54,7 +91,21 @@ var (
 	ringSizeUserRe = regexp.MustCompile(`Ring size: (\d+) \(user-specified\)`)
 
 	// [stats] inserted=3452 trimmed=1452 rate=40.02 Mb/s btree=2000 ring=0/128 produced=3452 dropped=0
+	// Unanchored: Phase 2 appends casFail/fullReject/idleWakes and future
+	// fields stay compatible the same way.
 	statsRe = regexp.MustCompile(`\[stats\] inserted=(\d+) trimmed=(\d+) rate=([\d.]+) Mb/s btree=(\d+) ring=(\d+)/(\d+) produced=(\d+) dropped=(\d+)`)
+
+	// Phase 2 diagnostic block (design §6.3). All unanchored for the same
+	// reason as statsRe: appended fields must not break parsing.
+	//
+	// Metrics: writes=10351 casFail=0 slotContended=0 staleSnap=0 fullRejected=0 reads=10351
+	ringMetricsRe = regexp.MustCompile(`Metrics: writes=(\d+) casFail=(\d+) slotContended=(\d+) staleSnap=(\d+) fullRejected=(\d+) reads=(\d+)`)
+	// Drain: wakes=300 idle=0 itemsP50=36 itemsP99=36 maxItems=37
+	drainRe = regexp.MustCompile(`Drain: wakes=(\d+) idle=(\d+) itemsP50=(\d+) itemsP99=(\d+) maxItems=(\d+)`)
+	// Latency ns: p50=5008203 p99=10569450 p999=10569450 max=10569450 n=10349
+	latencyNsRe = regexp.MustCompile(`Latency ns: p50=(\d+) p99=(\d+) p999=(\d+) max=(\d+) n=(\d+)`)
+	// Consumer: insertNs=4103358 trimNs=2390849 heapBytes=4054536 gcCount=1 gcPauseNs=408580
+	consumerRe = regexp.MustCompile(`Consumer: insertNs=(\d+) trimNs=(\d+) heapBytes=(\d+) gcCount=(\d+) gcPauseNs=(\d+)`)
 
 	// Final stats
 	producedRe  = regexp.MustCompile(`Produced: (\d+)`)
@@ -117,6 +168,9 @@ func ParseOutput(stdout string) (*ParsedMetrics, error) {
 			metrics.BTreeSize, _ = strconv.Atoi(matches[1])
 		}
 
+		// Parse Phase 2 diagnostics (lazily allocated on first match)
+		metrics.parseDiagnosticsLine(line)
+
 		// Parse shutdown duration
 		if matches := shutdownRe.FindStringSubmatch(line); matches != nil {
 			value, _ := strconv.ParseFloat(matches[1], 64)
@@ -152,6 +206,59 @@ func ParseOutput(stdout string) (*ParsedMetrics, error) {
 	}
 
 	return metrics, nil
+}
+
+// diagnostics lazily allocates m.Diagnostics so pre-Phase-2 logs (or
+// -diag=false runs) leave it nil.
+func (m *ParsedMetrics) diagnostics() *Diagnostics {
+	if m.Diagnostics == nil {
+		m.Diagnostics = &Diagnostics{}
+	}
+	return m.Diagnostics
+}
+
+// parseUintGroup parses every capture group as uint64; unparseable groups
+// become 0 (the parser is garbage-safe by contract).
+func parseUintGroup(matches []string) []uint64 {
+	out := make([]uint64, len(matches))
+	for i, m := range matches {
+		out[i], _ = strconv.ParseUint(m, 10, 64)
+	}
+	return out
+}
+
+// parseDiagnosticsLine fills m.Diagnostics from a Phase 2 diagnostic line
+// (design §6.3). Lazily allocates on the first match; non-matching lines
+// are a no-op.
+func (m *ParsedMetrics) parseDiagnosticsLine(line string) {
+	if matches := ringMetricsRe.FindStringSubmatch(line); matches != nil {
+		v := parseUintGroup(matches[1:])
+		d := m.diagnostics()
+		d.Writes, d.CasFail, d.SlotContended = v[0], v[1], v[2]
+		d.StaleSnap, d.FullRejected, d.Reads = v[3], v[4], v[5]
+	}
+	if matches := drainRe.FindStringSubmatch(line); matches != nil {
+		d := m.diagnostics()
+		// Item counts are plain ints in the log; parse them as such (no
+		// uint64→int conversion for gosec to flag).
+		d.Wakes, _ = strconv.ParseUint(matches[1], 10, 64)
+		d.IdleWakes, _ = strconv.ParseUint(matches[2], 10, 64)
+		d.ItemsP50, _ = strconv.Atoi(matches[3])
+		d.ItemsP99, _ = strconv.Atoi(matches[4])
+		d.MaxItems, _ = strconv.Atoi(matches[5])
+	}
+	if matches := latencyNsRe.FindStringSubmatch(line); matches != nil {
+		v := parseUintGroup(matches[1:])
+		d := m.diagnostics()
+		d.LatencyP50Ns, d.LatencyP99Ns, d.LatencyP999Ns = v[0], v[1], v[2]
+		d.LatencyMaxNs, d.LatencyN = v[3], v[4]
+	}
+	if matches := consumerRe.FindStringSubmatch(line); matches != nil {
+		v := parseUintGroup(matches[1:])
+		d := m.diagnostics()
+		d.InsertNs, d.TrimNs, d.HeapBytes = v[0], v[1], v[2]
+		d.GCCount, d.GCPauseNs = v[3], v[4]
+	}
 }
 
 // HasValidStats returns true if the metrics contain valid statistics

@@ -9,7 +9,7 @@ Legend: ⬜ Not started · 🔄 In progress (note the branch) · ✅ Done (PR +
 evidence) · ⏸ Blocked (reason) · 🔀 Amended (changed scope, rationale) ·
 ❌ Dropped (rationale)
 
-Overall: **13 of 32 tasks done** · Phase 1 code-complete (D1.8/D1.9 overhead measurement pending an idle machine) · Phase 2 code-complete (D2.7 end-to-end budget likewise deferred; same idle-machine gate) · last updated 2026-12-25
+Overall: **17 of 32 tasks done** · Phase 1 code-complete (D1.8/D1.9 overhead measurement pending an idle machine) · Phase 2 code-complete (D2.7 same gate) · Phase 3 complete · last updated 2026-12-25
 
 | Phase | Tasks | Done | Status |
 |-------|-------|------|--------|
@@ -51,10 +51,10 @@ Overall: **13 of 32 tasks done** · Phase 1 code-complete (D1.8/D1.9 overhead me
 
 | ID | Task | Status | Date | PR/commit | Evidence/notes |
 |----|------|--------|------|-----------|----------------|
-| D3.1 | Parser regexes + `Diagnostics` (backward compat asserted) | ⬜ | — | — | — |
-| D3.2 | `TestResult` plumbing (validation untouched) | ⬜ | — | — | — |
-| D3.3 | Report columns + strategy-table p99 | ⬜ | — | — | — |
-| D3.4 | Phase gates | ⬜ | — | — | — |
+| D3.1 | Parser regexes + `Diagnostics` (backward compat asserted) | ✅ | 2026-12-25 | PR #16 | `parser.go`: `ringMetricsRe`/`drainRe`/`latencyNsRe`/`consumerRe` (all unanchored) + `ParsedMetrics.Diagnostics *Diagnostics` (lazy alloc). `TestParseDiagnostics{PreP2,PostP2}Fixture`: pre-P2 → nil Diagnostics, all legacy fields intact; post-P2 → every field exact vs fixture. `TestParseDiagnosticsGarbageSafe` + `…AppendedFields` (forward-compat) |
+| D3.2 | `TestResult` plumbing (validation untouched) | ✅ | 2026-12-25 | PR #16 | Diagnostics flow via `ParsedMetrics` (already inside `TestResult`); `StrategyMetrics` gains `DiagCount`/`MaxLatencyP99Ns`/`TotalCasFail` (pre-P2 results contribute nothing — asserted). `TestValidateIgnoresDiagnostics`: identical verdicts+messages with/without Diagnostics |
+| D3.3 | Report columns + strategy-table p99 | ✅ | 2026-12-25 | PR #16 | `TestResultView.{LatencyP99Ns,LatencyP99,Classification,Diagnostics}`; integration report: Diagnostics column + per-case diagnostics row; strategy/GOMAXPROCS/matrix tables + simple report: MaxP99 column. `make test-strategy-quick` 3/3 PASS, MaxP99 10.76–13.31 ms, rendered: https://gist.github.com/randomizedcoder/38da4e0ca9dd91fb126d49e820c3c2f3 |
+| D3.4 | Phase gates | ✅ | 2026-12-25 | PR #16 | `go vet`/`go test` (full, incl. -short Nix set)/golangci ×2 tiers/gosec (0 issues, 1 known nosec) green; `nix flake check -L` via this PR's CI. Render tests: `TestReportRenders{Diagnostics,WithoutDiagnostics}`, `TestStrategyReportRendersP99` |
 
 ## Phase 4 — Classification and auto-profile (D4.1–D4.6)
 

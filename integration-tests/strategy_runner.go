@@ -51,6 +51,12 @@ type StrategyMetrics struct {
 	AvgShutdownTime time.Duration
 	MaxShutdownTime time.Duration
 
+	// Phase 2 diagnostics. Zero/absent when no test in the group carried
+	// them (pre-Phase-2 binary or -diag=false).
+	DiagCount       int    // tests whose logs carried diagnostics
+	MaxLatencyP99Ns uint64 // worst observed consumer p99
+	TotalCasFail    uint64 // summed casFail across contributing tests
+
 	// Raw data for percentile calculations
 	rateDeviations []float64
 	dropRates      []float64
@@ -195,6 +201,15 @@ func updateStrategyMetrics(sm *StrategyMetrics, tr TestResult) {
 			sm.MaxShutdownTime = tr.Metrics.ShutdownDuration
 		}
 	}
+
+	if tr.Metrics != nil && tr.Metrics.Diagnostics != nil {
+		d := tr.Metrics.Diagnostics
+		sm.DiagCount++
+		if d.LatencyP99Ns > sm.MaxLatencyP99Ns {
+			sm.MaxLatencyP99Ns = d.LatencyP99Ns
+		}
+		sm.TotalCasFail += d.CasFail
+	}
 }
 
 // finalizeStrategyMetrics computes averages from accumulated data
@@ -258,6 +273,7 @@ type StrategyTableRow struct {
 	AvgDropRate       float64
 	MaxDropRate       float64
 	AvgShutdownTimeMs float64
+	MaxLatencyP99     string // worst consumer p99; "—" without diagnostics
 }
 
 // GOMAXPROCSTableRow represents one row in the GOMAXPROCS comparison table
@@ -268,6 +284,7 @@ type GOMAXPROCSTableRow struct {
 	PassRate        float64
 	ThroughputEff   float64
 	AvgDropRate     float64
+	MaxLatencyP99   string // worst consumer p99; "—" without diagnostics
 }
 
 // MatrixTableRow represents strategy × GOMAXPROCS combination
@@ -278,6 +295,16 @@ type MatrixTableRow struct {
 	PassRate        float64
 	ThroughputEff   float64
 	AvgDropRate     float64
+	MaxLatencyP99   string // worst consumer p99; "—" without diagnostics
+}
+
+// formatLatencyP99 renders a worst-case p99 in ms; "—" when no diagnostic
+// data was aggregated (pre-Phase-2 logs or -diag=false).
+func formatLatencyP99(ns uint64) string {
+	if ns == 0 {
+		return "—"
+	}
+	return fmt.Sprintf("%.2f ms", float64(ns)/1e6)
 }
 
 // GenerateStrategyComparisonReport creates an HTML report for strategy comparison
@@ -347,6 +374,7 @@ func buildStrategyReportData(result *StrategyComparisonResult) StrategyReportDat
 			AvgDropRate:       sm.AvgDropRate,
 			MaxDropRate:       sm.MaxDropRate,
 			AvgShutdownTimeMs: float64(sm.AvgShutdownTime.Milliseconds()),
+			MaxLatencyP99:     formatLatencyP99(sm.MaxLatencyP99Ns),
 		}
 		strategyRows = append(strategyRows, row)
 	}
@@ -369,6 +397,7 @@ func buildStrategyReportData(result *StrategyComparisonResult) StrategyReportDat
 			PassRate:        sm.PassRate(),
 			ThroughputEff:   sm.ThroughputEfficiency(),
 			AvgDropRate:     sm.AvgDropRate,
+			MaxLatencyP99:   formatLatencyP99(sm.MaxLatencyP99Ns),
 		}
 		gmpRows = append(gmpRows, row)
 	}
@@ -399,6 +428,7 @@ func buildStrategyReportData(result *StrategyComparisonResult) StrategyReportDat
 				PassRate:        sm.PassRate(),
 				ThroughputEff:   sm.ThroughputEfficiency(),
 				AvgDropRate:     sm.AvgDropRate,
+				MaxLatencyP99:   formatLatencyP99(sm.MaxLatencyP99Ns),
 			}
 			matrixRows = append(matrixRows, row)
 		}
@@ -507,9 +537,9 @@ func GenerateSimpleStrategyReport(result *StrategyComparisonResult) string {
 
 	// Strategy comparison table
 	sb.WriteString("== Strategy Comparison ==\n")
-	fmt.Fprintf(&sb, "%-15s %6s %10s %10s %10s\n",
-		"Strategy", "Tests", "Pass%", "Throughput", "Drop%")
-	sb.WriteString(strings.Repeat("-", 55) + "\n")
+	fmt.Fprintf(&sb, "%-15s %6s %10s %10s %10s %12s\n",
+		"Strategy", "Tests", "Pass%", "Throughput", "Drop%", "MaxP99")
+	sb.WriteString(strings.Repeat("-", 68) + "\n")
 
 	// Sort by throughput efficiency
 	type stratRow struct {
@@ -525,26 +555,28 @@ func GenerateSimpleStrategyReport(result *StrategyComparisonResult) string {
 	})
 
 	for _, r := range rows {
-		fmt.Fprintf(&sb, "%-15s %6d %9.1f%% %9.1f%% %9.2f%%\n",
+		fmt.Fprintf(&sb, "%-15s %6d %9.1f%% %9.1f%% %9.2f%% %12s\n",
 			r.name, r.sm.TestCount, r.sm.PassRate(),
-			r.sm.ThroughputEfficiency(), r.sm.AvgDropRate)
+			r.sm.ThroughputEfficiency(), r.sm.AvgDropRate,
+			formatLatencyP99(r.sm.MaxLatencyP99Ns))
 	}
 	sb.WriteString("\n")
 
 	// GOMAXPROCS comparison
 	if len(result.ByGOMAXPROCS) > 1 {
 		sb.WriteString("== GOMAXPROCS Impact ==\n")
-		fmt.Fprintf(&sb, "%-12s %6s %10s %10s\n",
-			"GOMAXPROCS", "Tests", "Throughput", "Drop%")
-		sb.WriteString(strings.Repeat("-", 42) + "\n")
+		fmt.Fprintf(&sb, "%-12s %6s %10s %10s %12s\n",
+			"GOMAXPROCS", "Tests", "Throughput", "Drop%", "MaxP99")
+		sb.WriteString(strings.Repeat("-", 55) + "\n")
 
 		for gmp, sm := range result.ByGOMAXPROCS {
 			label := fmt.Sprintf("%d", gmp)
 			if gmp == 0 {
 				label = "default"
 			}
-			fmt.Fprintf(&sb, "%-12s %6d %9.1f%% %9.2f%%\n",
-				label, sm.TestCount, sm.ThroughputEfficiency(), sm.AvgDropRate)
+			fmt.Fprintf(&sb, "%-12s %6d %9.1f%% %9.2f%% %12s\n",
+				label, sm.TestCount, sm.ThroughputEfficiency(), sm.AvgDropRate,
+				formatLatencyP99(sm.MaxLatencyP99Ns))
 		}
 		sb.WriteString("\n")
 	}
@@ -770,6 +802,7 @@ const strategyReportTemplate = `<!DOCTYPE html>
                     <th>Avg Drop %</th>
                     <th>Max Drop %</th>
                     <th>Avg Shutdown (ms)</th>
+                    <th>Max p99 Latency</th>
                 </tr>
             </thead>
             <tbody>
@@ -789,6 +822,7 @@ const strategyReportTemplate = `<!DOCTYPE html>
                     <td class="{{if lt $row.AvgDropRate 1.0}}good{{else if lt $row.AvgDropRate 5.0}}neutral{{else}}bad{{end}}">{{printf "%.2f" $row.AvgDropRate}}%</td>
                     <td class="{{if lt $row.MaxDropRate 5.0}}good{{else if lt $row.MaxDropRate 10.0}}neutral{{else}}bad{{end}}">{{printf "%.2f" $row.MaxDropRate}}%</td>
                     <td>{{printf "%.1f" $row.AvgShutdownTimeMs}}</td>
+                    <td>{{$row.MaxLatencyP99}}</td>
                 </tr>
                 {{end}}
             </tbody>
@@ -807,6 +841,7 @@ const strategyReportTemplate = `<!DOCTYPE html>
                     <th>Pass Rate</th>
                     <th>Throughput Efficiency</th>
                     <th>Avg Drop %</th>
+                    <th>Max p99 Latency</th>
                 </tr>
             </thead>
             <tbody>
@@ -817,6 +852,7 @@ const strategyReportTemplate = `<!DOCTYPE html>
                     <td class="{{if ge .PassRate 90.0}}good{{else if ge .PassRate 70.0}}neutral{{else}}bad{{end}}">{{printf "%.1f" .PassRate}}%</td>
                     <td class="{{if ge .ThroughputEff 95.0}}good{{else if ge .ThroughputEff 80.0}}neutral{{else}}bad{{end}}">{{printf "%.1f" .ThroughputEff}}%</td>
                     <td class="{{if lt .AvgDropRate 1.0}}good{{else if lt .AvgDropRate 5.0}}neutral{{else}}bad{{end}}">{{printf "%.2f" .AvgDropRate}}%</td>
+                    <td>{{.MaxLatencyP99}}</td>
                 </tr>
                 {{end}}
             </tbody>

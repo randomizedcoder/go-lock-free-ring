@@ -49,6 +49,13 @@ type TestResultView struct {
 	Passed        bool
 	ErrorMessage  string
 	LogPreview    string // First N lines of log
+
+	// Phase 2/3 diagnostics (design §7.3). Empty/nil when the log predates
+	// Phase 2 or ran with -diag=false.
+	LatencyP99Ns   uint64
+	LatencyP99     string // formatted; "—" when absent
+	Classification string // filled by the Phase 4 classifier; "—" until then
+	Diagnostics    *Diagnostics
 }
 
 // ProfileResultView is a view model for profile results in the HTML report
@@ -192,7 +199,16 @@ func (hr *HTMLReporter) convertTestResult(r TestResult) TestResultView {
 	if r.Metrics != nil {
 		view.DropRate = fmt.Sprintf("%.2f%%", r.Metrics.DropRate)
 		view.ShutdownTime = r.Metrics.ShutdownDuration.Round(time.Millisecond).String()
+		if d := r.Metrics.Diagnostics; d != nil {
+			view.Diagnostics = d
+			view.LatencyP99Ns = d.LatencyP99Ns
+			view.LatencyP99 = formatLatencyP99(d.LatencyP99Ns)
+		}
 	}
+	if view.LatencyP99 == "" {
+		view.LatencyP99 = "—"
+	}
+	view.Classification = "—"
 
 	if r.Error != nil {
 		view.ErrorMessage = r.Error.Error()
@@ -593,6 +609,7 @@ const reportTemplate = `<!DOCTYPE html>
                     <th>Deviation</th>
                     <th>Drop %</th>
                     <th>Shutdown</th>
+                    <th>Diagnostics</th>
                     <th>Status</th>
                 </tr>
             </thead>
@@ -606,8 +623,19 @@ const reportTemplate = `<!DOCTYPE html>
                     <td class="deviation {{if gt (len .RateDeviation) 0}}{{if eq (index .RateDeviation 0) 43}}positive{{else}}negative{{end}}{{end}}">{{.RateDeviation}}</td>
                     <td>{{.DropRate}}</td>
                     <td>{{.ShutdownTime}}</td>
+                    <td>{{.LatencyP99}}{{if ne .Classification "—"}} · {{.Classification}}{{end}}</td>
                     <td><span class="status {{if .Passed}}pass{{else}}fail{{end}}">{{if .Passed}}✓ PASS{{else}}✗ FAIL{{end}}</span></td>
                 </tr>
+                {{if .Diagnostics}}
+                <tr class="diag-row">
+                    <td colspan="9" style="font-family: monospace; font-size: 0.75rem; color: var(--text-secondary); padding: 0.25rem 1rem;">
+                        casFail={{.Diagnostics.CasFail}} slotContended={{.Diagnostics.SlotContended}} staleSnap={{.Diagnostics.StaleSnap}} fullRejected={{.Diagnostics.FullRejected}} writes={{.Diagnostics.Writes}} ·
+                        wakes={{.Diagnostics.Wakes}} idle={{.Diagnostics.IdleWakes}} itemsP50={{.Diagnostics.ItemsP50}} itemsP99={{.Diagnostics.ItemsP99}} max={{.Diagnostics.MaxItems}} ·
+                        p50={{.Diagnostics.LatencyP50Ns}}ns p99={{.Diagnostics.LatencyP99Ns}}ns p999={{.Diagnostics.LatencyP999Ns}}ns max={{.Diagnostics.LatencyMaxNs}}ns n={{.Diagnostics.LatencyN}} ·
+                        insertNs={{.Diagnostics.InsertNs}} trimNs={{.Diagnostics.TrimNs}} heap={{.Diagnostics.HeapBytes}}B gc={{.Diagnostics.GCCount}}/{{.Diagnostics.GCPauseNs}}ns
+                    </td>
+                </tr>
+                {{end}}
                 {{end}}
             </tbody>
         </table>

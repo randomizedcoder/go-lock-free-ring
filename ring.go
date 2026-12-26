@@ -39,15 +39,16 @@ type shard struct {
 	// un-failed success path never touches it (A4).
 	rm atomic.Pointer[Metrics]
 
-	// Cache line padding (64 bytes typical cache line)
-	// Note: With []*shard (pointer array), each shard is heap-allocated separately,
-	// so padding has minimal impact (run: make bench-padding to verify).
-	// Kept as defensive measure for:
-	// - Future changes to allocation patterns
-	// - Platforms with different allocator behaviors
-	// - Embedded/contiguous allocation scenarios
-	// Can be removed to save ~40 bytes per shard if memory is constrained.
-	// _ [40]byte
+	// Cache line sizing: padded to exactly 128 bytes so Go's 128-byte
+	// size class places every shard allocation 64-byte aligned — the hot
+	// header (writePos/readPos at offsets 40-56) can never straddle a
+	// cache line. Measured neutral on hp5 (rotated A/B x10, benchstat):
+	// a probe build with the pre-metrics write loop plus this padding
+	// matched the baseline exactly, so alignment was exonerated as the
+	// WriteContention regression's cause — that cost is the retry-loop
+	// instrumentation itself (see write). Kept as a defensive guarantee
+	// for future allocation patterns.
+	_ [56]byte
 }
 
 // ShardedRing is a sharded lock-free MPSC ring buffer

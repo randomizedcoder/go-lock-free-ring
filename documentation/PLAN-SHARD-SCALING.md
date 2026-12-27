@@ -9,46 +9,66 @@ hp5; mechanism resolved and quantitatively fitted during planning (below).
 The 2-core shard-scaling suite found stay-on-shard strategies collapsing to
 10–18% of expected at 64 shards while shard-movers hold ~790 Mb/s. The
 analysis doc recorded two candidate mechanisms (per-shard fill pressure
-vs. consumer scan cost) as an unverified hypothesis. The evidence already
-on hp5 resolves it — **neither, exactly: it is a drain harvest cap**.
+vs. consumer scan cost) as an unverified hypothesis. The evidence on hp5
+plus the Phase-A lever runs resolve it — and the model below is the
+**corrected** one: the formula this plan originally recorded (a
+consumer-side harvest cap, `wakeRate × liveCap × 0.5`) fit every 5 ms
+suite cell numerically but was refuted by its own prospective test
+(A.2, below): it was a degenerate fit. The real mechanism is a
+**producer full-reject backoff cycle**.
 
-`ReadBatchInto` harvests per wake at most `liveShards × perShardDepth`
-items (each shard drains until empty; the walk visits every shard once).
-Stay-on-shard producers write only to their home shards — with 8
-producers on a 64-shard, 1024-slot ring, `liveShards = 8` and
-`perShardDepth = 1024/64 = 16`, so a wake can harvest at most
-`8 × 16 = 128` items however often it tries. The ceiling:
+`writeWithSleepBackoff` writes to one fixed home shard, tries
+`MaxRetries` (10) fast attempts, then sleeps `BackoffDuration`
+(10 ms default) — repeating while the shard is full. With 8 producers on
+a 64-shard, 1024-slot ring, each home shard is `1024/64 = 16` deep, so the
+live shards hold at most `8 × 16 = 128` items; the producers fill them,
+sleep 10 ms while the consumer drains, and repeat. Equilibrium
+throughput:
 
-    achieved ≈ wakeRate × min(maxItems, liveShards × perShardDepth) × 0.5 × itemBits
+    sustained ≈ liveCapacity / BackoffDuration × itemBits
 
-(the ~0.5 factor is the consumer's own insert duty cycle — pprof shows
-`main.consumer` cum 55% with `btree.items.find` 33%, and the box is 98%
-idle: `Total samples = 180ms` over 10.01s).
+(with a weak lift from faster consumer sips — the consumer frees slots
+mid-cycle — but no `wakeRate` term: waking 5× faster lifts the rate only
+~18%, measured). The degeneracy that misled the original fit: at the
+suite's 5 ms cadence, `liveCap/2 × 200 wakes/s` and `liveCap/10 ms` are
+numerically identical, and `itemsP50 = liveCap/2` is simply two wakes per
+backoff cycle. The consumer is not the bottleneck at all — pprof shows
+the collapsed cell 98% idle (`Total samples = 180ms` over 10.01s).
 
-Quantitative fit, SleepBackoff cells (8 producers, 1024-slot ring,
-5 ms wake → 200 wakes/s, 1450 B items):
+**Lever confirmation (A.2, hp5, medians of ×3 runs each, 8p×100 64sh
+SleepBackoff):**
 
-| Shards | Depth | Cap/wake | measured `maxItems` | itemsP50 | predicted Mb/s | measured Mb/s |
-|---|---|---|---|---|---|---|
-| 8 | 128 | 1000¹ | 1000 | 315 | (offered-bound) | 798.7 |
-| 16 | 64 | 512 | 497 | 230 | 533 | 588.4 |
-| 32 | 32 | 256 | 196 | 97 | 294 | 294.15 |
-| 64 | 16 | 128 | 128 | 64 | 148.5 | 147.96 |
+| Variant | liveCapacity | predicted Mb/s | measured Mb/s | resid |
+|---|---|---|---|---|
+| ring 1024 (auto), 5 ms wake | 128 | 148.5 | 144.7 | −2.6% |
+| ring 4096, 5 ms wake | 512 | 594.0 | 587.2 | −1.1% |
+| ring auto (256!), 1 ms wake | 32 | 37.1 | 36.5 | −1.6% |
+| ring 1024, 2 ms wake | 128 | 148.5 | 153.6 | +3.4% |
+| ring 1024, 1 ms wake | 128 | 148.5 | 170.9 | +15% |
 
-¹ capped by the consumer's `maxItems=1000`.
+The capacity lever is linear (×4 capacity → ×4.07 rate); the wake-rate
+lever is weak (×5 wakes/s → ×1.18 rate) — the wake-cap formula would have
+predicted ×5 and 742 Mb/s for the last row; measured 170.9.
 
-Shard-movers (NextShard/Hybrid/RandomShard) spread retries across all
-shards, so `liveShards = numShards`, the cap reaches `maxItems`, and the
-ceiling is the familiar 2320 Mb/s — at the cost of astronomic full-reject
-retry counts (S008: 187M rejections in 10 s) burned on otherwise-idle
-CPU. Their measured cells: `maxItems=1000`, `itemsP50=543–851`.
+The third row is a second finding: **the ring auto-size couples total
+capacity to the wake interval** (total = producers × rate × interval ×
+multiplier), so a 1 ms wake auto-sizes the ring to 256 slots — 4-deep
+shards, live capacity 32 — collapsing harder than the baseline.
 
-The signature is distinct from every existing classifier rule:
-`casFail = 0` (not writer-contention), `idleWakes` low and batches small
-(not consumer-drain-bound, which has full batches), and `ringLen ≈ 0` at
-every stats tick — the live shards total 128 slots, so the ring *cannot*
-accumulate. `fullRejected` is transient per-shard fullness (59–77k in
-10 s).
+Shard-movers (NextShard/Hybrid/RandomShard) escape by construction:
+`writeWithNextShard` tries *all 64 shards* × 10 retries — 640 fast
+attempts — before ever sleeping, so their live capacity is the whole
+ring and they only sleep when it is genuinely full. The cost is
+astronomic full-reject counts (S008: 187M rejections in 10 s, ~273 per
+successful write) burned on otherwise-idle CPU — a throughput-preserving
+CPU-for-latency trade on this workload.
+
+The collapsed-cell signature is distinct from every existing classifier
+rule: `casFail = 0` (not writer-contention), `idleWakes` low and batches
+small (not consumer-drain-bound, which has full batches), and
+`ringLen ≈ 0` at every stats tick — the live shards total 128 slots, so
+the ring *cannot* accumulate. `fullRejected` is transient per-shard
+fullness (59–77k in 10 s, all against each producer's own home shard).
 
 ## Phase A — Analysis close-out (no code)
 
@@ -66,25 +86,35 @@ accumulate. `fullRejected` is transient per-shard fullness (59–77k in
 
 - **B.1 Consumer drain-until-quota loop** (the general fix). The consumer
   wake re-walks `ReadBatchInto` until it reaches `maxItems` or sees two
-  consecutive empty walks, bounded so idle cells don't spin. With depth 16
-  and producers refilling during the wake, the loop harvests full
-  batches — the ceiling returns to `maxItems × wakeRate` for any ring
-  size. Drain-histogram semantics: one entry per *wake* (aggregate of the
-  loop) to preserve the D2.x freeze.
+  consecutive empty walks, bounded so idle cells don't spin. Under the
+  corrected model this attacks the cycle directly: keeping the home
+  shards non-full means producers never enter the 10 ms backoff sleep, so
+  the `liveCapacity/BackoffDuration` ceiling disappears for any ring
+  size — the producers pace at their offered rate instead. Drain-histogram
+  semantics: one entry per *wake* (aggregate of the loop) to preserve
+  the D2.x freeze. Verify the empty-walk bound under an 8-producer refill
+  cadence (~1 item per 14.5 µs aggregate) — two consecutive empties may
+  rarely trigger once the loop is keeping up; the bound needs a time or
+  empty-streak budget that cannot pin a core.
 - **B.2 Auto-size depth floor** (the sizing fix). `cmd/ring`'s ring
-  auto-size currently sizes *total* capacity by arrivals-per-wake,
-  independent of shard count; divide that across shards and depth
-  collapses. New rule: `perShardDepth ≥ multiplier × arrivalsPerWake /
-  min(producers, numShards)`, so total scales with shard count when
-  shards > producers (64-shard cell: depth ≥ 86 → total 8192).
+  auto-size couples total capacity to the wake interval (A.2's third row:
+  a 1 ms wake auto-sizes to 256 slots — 4-deep shards) and then divides
+  it across shards, so depth collapses twice over. New rule:
+  `perShardDepth ≥ multiplier × arrivalsPerWake / min(producers,
+  numShards)` **and** decouple the total from the wake interval (size by
+  arrivals per backoff-window, or keep the interval term but never below
+  the depth floor), so total scales with shard count when shards >
+  producers (64-shard cell: depth ≥ 86 → total 8192).
 - **B.3 (optional, decide in review) Full-reject shard rotation** for
   stay-on-shard strategies: after k consecutive full-rejects (k ~ 32),
   move to the next shard, return home when it succeeds. Library change
   (root + v2), so it re-opens §8 rows 1–3 measurement; keep opt-in as a
   strategy variant rather than changing SleepBackoff semantics.
 - **B.4 Guidance.** README: `RingShards` should not exceed
-  `~2 × GOMAXPROCS` unless a shard-moving strategy is used; reference
-  the matrices.
+  `~2 × GOMAXPROCS` unless a shard-moving strategy is used; document the
+  `-backoff` default (10 ms) as the cycle parameter it is — the collapse
+  is `liveCapacity/BackoffDuration`, so both terms are user levers;
+  reference the matrices.
 
 Acceptance: hp5 shard-set re-run — SleepBackoff/AdaptiveBackoff ≥ 90% of
 expected at 32/64 shards (from 18%); NextShard/Hybrid/RandomShard within

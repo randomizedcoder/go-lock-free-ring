@@ -179,22 +179,28 @@ is the spinner/consumer interaction, not producer-count scaling.
 
 New finding, not visible on the 24-core machine: three strategies **collapse
 as shard count grows** — SleepBackoff and AdaptiveBackoff to 18% at 64
-shards, SpinThenYield to 10% with 90% drops. The ring and consumer are
-identical in every cell (same 4096-slot ring, same `ReadBatchInto` wake),
-so the split follows from where each strategy's retries concentrate writes:
-at 64 shards the ring is 64 slots per shard, and the stay-on-shard
-strategies concentrate 8 producers × 100 Mb/s onto shards 0–7 while 56
-shards sit empty (the scan walks them all), while NextShard/Hybrid/
-RandomShard spread retries across all 64 shards and the fill pressure per
-shard drops 8-fold. The stay-on-shard cells show full-reject retry storms
-with drop=0 — offered tokens expiring inside backoff, not lost packets.
-The precise mechanism (per-shard fill pressure vs. consumer scan cost) is
-a recorded hypothesis, not verified instrumentation output — the
-auto-profiled degraded cells (`~/mq5` pprof captures) hold the evidence
-for a future analysis. Practical guidance: on narrow machines keep
-`RingShards` modest or use a shard-moving strategy. `Shards:` per-shard
-casFail spread is roughly even in all cells, so the shard-imbalance rule
-does not fire — this is a fill/topology pathology, not an imbalance one.
+shards, SpinThenYield to 10% with 90% drops. **Mechanism resolved** (2026-12-27,
+hp5 lever runs — [PLAN-SHARD-SCALING.md](PLAN-SHARD-SCALING.md)
+Background): a **producer full-reject backoff cycle**. The ring and
+consumer are identical in every cell, but each stay-on-shard producer
+writes to one fixed home shard of depth `totalCapacity/shards` (16 at 64
+shards); the home shards fill, the producer's 10 fast retries fail, and
+`SleepBackoff` sleeps the 10 ms `-backoff` default while the consumer
+drains. Equilibrium: `sustained ≈ liveCapacity / BackoffDuration ×
+itemBits` — fitted within 2.6% on every stay-on-shard cell and confirmed
+prospectively by both levers (capacity ×4 → rate ×4.07 measured; wake rate
+×5 → rate ×1.18, refuting the consumer-cadence alternative). The
+collapsed cells' pprof shows the box 98% idle — neither scan cost nor
+retry-storm CPU. Shard-movers (NextShard/Hybrid/RandomShard) escape by
+construction: they try all 64 shards × 10 retries before ever sleeping,
+so their live capacity is the whole ring — at astronomic full-reject
+cost (187M in 10 s, ~273 per write) burned on otherwise-idle CPU.
+Practical guidance: on narrow machines keep `RingShards` modest or use a
+shard-moving strategy; both `-ringSize` depth and the 10 ms `-backoff`
+default are the collapse's two terms and are user levers. `Shards:`
+per-shard casFail spread is roughly even in all cells, so the
+shard-imbalance rule does not fire — this is a full-reject/topology
+pathology, not an imbalance one.
 
 ### Consumer scaling (16p × 100 Mb/s offered; drain every 5/10/20/50 ms)
 

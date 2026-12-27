@@ -103,7 +103,7 @@ func newRingFromFlags() (*ring.ShardedRing, uint64, error) {
 	actualRingSize := *ringSize
 	if actualRingSize == 0 {
 		actualRingSize = CalculateRingSize(*numProducers, *rateMbps, *packetSize,
-			*frequencyMs, *sizeMultiplier)
+			*frequencyMs, *sizeMultiplier, *ringShards)
 		log.Printf("Ring size auto-calculated: %d (%d producers × %.1f Mb/s, %dms interval, %.1fx multiplier)",
 			actualRingSize, *numProducers, *rateMbps, *frequencyMs, *sizeMultiplier)
 	} else {
@@ -390,6 +390,13 @@ func consumer(ctx context.Context, wg *sync.WaitGroup,
 			return
 
 		case <-ticker.C:
+			// Single walk per wake. A drain-until-quota re-walk loop was
+			// measured (PLAN-SHARD-SCALING.md B.1, declined): it does not
+			// remove the producer backoff cycle on its own (the consumer is
+			// asleep when shallow home shards fill), and with adequately
+			// sized shards every suite cell needs at most one walk — the
+			// loop only added consumer CPU that the retry-storming movers
+			// needed (8-shard cells regressed 4–8% on 2 cores).
 			items := r.ReadBatch(1000)
 			var insertStart time.Time
 			if diagEnabled {
@@ -469,7 +476,7 @@ func drainRing(r *ring.ShardedRing, tree *btree.BTree) int {
 // CalculateRingSize computes optimal ring size based on traffic parameters.
 // Returns the calculated size rounded up to the next power of 2, minimum 64.
 func CalculateRingSize(producers int, rateMbps float64, packetSize int,
-	frequencyMs int, sizeMultiplier float64) int {
+	frequencyMs int, sizeMultiplier float64, ringShards int) int {
 	if producers <= 0 || rateMbps <= 0 || packetSize <= 0 || frequencyMs <= 0 {
 		return 64 // minimum
 	}
@@ -492,8 +499,25 @@ func CalculateRingSize(producers int, rateMbps float64, packetSize int,
 		targetSize = 64
 	}
 
-	// Round up to next power of 2
-	return nextPowerOf2(int(math.Ceil(targetSize)))
+	total := nextPowerOf2(int(math.Ceil(targetSize)))
+
+	// Per-shard depth floor: a stay-on-shard producer writes to one home
+	// shard, so that shard alone must absorb the producer's arrivals
+	// between wakes (with the safety multiplier). Sizing only the total
+	// divides it across shards and collapses depth — the 64-shard
+	// collapse ran 1024 slots over 64 shards: 16-deep home shards,
+	// sustained ≈ liveCapacity/BackoffDuration (PLAN-SHARD-SCALING.md).
+	// Where shards ≤ producers the floor never binds and behavior is
+	// unchanged.
+	if ringShards > 0 {
+		perShard := packetsPerSecPerProducer * consumerIntervalSec * sizeMultiplier
+		depthFloor := nextPowerOf2(int(math.Ceil(perShard)))
+		if floor := depthFloor * ringShards; floor > total {
+			total = floor
+		}
+	}
+
+	return total
 }
 
 // nextPowerOf2 returns the smallest power of 2 >= n.

@@ -5,12 +5,13 @@ updated in the same PR as the work it records. Evidence links point at hp5
 artifact archives or in-repo tests/docs.
 
 Overall: **8 of 10 tasks done, 2 declined with rationale — plan
-complete** · Phase A complete (model corrected by its own prospective
-test) · Phase B complete (B.2 floor + B.4 guidance; B.1 and B.3 declined
-on measured evidence) · Phase C complete (C.1 verdict shipped; C.2
-re-opened by D.1 evidence and implemented) · Phase D complete for the
-available machine classes (4t/6t SMT on hp5's isolcpus; 24-core l re-run
-pending its VM workload) · last updated 2026-12-26
+complete, no open items** · Phase A complete (model corrected by its own
+prospective test) · Phase B complete (B.2 floor + B.4 guidance; B.1 and
+B.3 declined on measured evidence; the deferred 24-core no-regression
+re-run resolved 2026-12-27 on l2 — 36/36 cells match) · Phase C complete
+(C.1 verdict shipped; C.2 re-opened by D.1 evidence and implemented) ·
+Phase D complete (2-core, 4t, 6t, 8t, 24t classes; a clean idle-gated
+24-core refinement on l remains armed) · last updated 2026-12-27
 
 Legend: ⬜ Not started · 🔄 In progress (note the branch) · ✅ Done (PR +
 evidence required — no ✅ without evidence)
@@ -20,7 +21,7 @@ evidence required — no ✅ without evidence)
 | A — Analysis close-out | 3 | 3 | ✅ mechanism resolved (model corrected) |
 | B — Fixes (cmd/ring + docs) | 4 | 2 (+2 declined) | ✅ B.2/B.4 done; B.1/B.3 declined |
 | C — Classifier + report | 2 | 2 | ✅ C.2 re-opened by D.1 evidence, implemented |
-| D — Machine-class gap | 1 | 1 | ✅ 4t/6t SMT classes; 24-core l pending VM release |
+| D — Machine-class gap | 1 | 1 | ✅ 2-core/4t/6t/8t/24t (l2); l refinement armed |
 
 ---
 
@@ -84,4 +85,4 @@ suite unchanged; 24-core (l) shard-set re-run clean. If B.3 is taken:
 
 | Task | Description | Status | Date | Evidence |
 |---|---|---|---|---|
-| D.1 | Run all three scaling suites on a 4–16-core machine; append dated sections | ✅ | 2026-12-26 | hp5's isolcpus CPUs 2–7 (nohz_full, rcu_nocbs, performance governor) provided the middle: 4-thread (2 physical cores) and 6-thread (3 physical cores) SMT configs, all three suites on both (`~/d1`, load logged per step). Dated section in STRATEGY-TEST-ANALYSIS.md. The B.2 floor holds on every class (gate cells 798.9/799.8 vs 798.6 on 2-core); cadence ceilings invariant ±1%; mover variance collapses on ≥4 threads; STY drops non-monotonic in GOMAXPROCS (3%→10%→23% at 2c/4t/6t, observed); C.1 validated out-of-sample (0 harvest-cap suite firings, 0 false positives, first shard-imbalance firing); the user-sized 1024 gate cell classifies shard-harvest-cap on both classes (141.6/140.8 Mb/s). 24-core (l) re-run remains pending l's VM workload |
+| D.1 | Run all three scaling suites on a 4–16-core machine; append dated sections | ✅ | 2026-12-27 | hp5's isolcpus CPUs 2–7 (nohz_full, rcu_nocbs, performance governor) provided the middle: 4-thread (2 physical cores) and 6-thread (3 physical cores) SMT configs, all three suites on both (`~/d1`, load logged per step); extended 2026-12-27 with the 8-thread full-machine class (`~/d8`, mixed isolation — CPUs 0–7 including the housekeeping pair) and the 24-thread class (l2, twin silicon of the baseline machine, shared server load 13–23 logged per step, `~/d24`). Dated sections in STRATEGY-TEST-ANALYSIS.md. The B.2 floor holds on every class (gates 798.5–800.0 auto vs 140.8–145.9 user-sized; both user-sized cells classify shard-harvest-cap); cadence ceilings invariant (24t lands exactly on the model: 1159.9/580.0/232.0); STY drops non-monotonic with a peak at 6 threads (3%→10%→23%→9.5%); contention movers improve monotonically with threads (32p NextShard 81.2%→84.2%→93.3%→99.6%); C.1 validated out-of-sample on all five classes (0 false positives) and C.2's compound fires exactly when oversubscription holds. **The deferred no-regression check (Phase B) resolved on l2: 36/36 strategy-throughput cells match the 2026-12-25 baseline within ±4%** (asymmetric test: a match proves the shared-server load did not interfere). A clean idle-gated 24-core refinement on l remains armed (single-shot watcher, `~/d24` on l) |

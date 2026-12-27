@@ -4,16 +4,17 @@ Tracking document for [PLAN-SHARD-SCALING.md](PLAN-SHARD-SCALING.md);
 updated in the same PR as the work it records. Evidence links point at hp5
 artifact archives or in-repo tests/docs.
 
-Overall: **0 of 10 tasks done** · Phase A (analysis) in progress ·
-B.3 decision deferred to Phase B entry · last updated 2026-12-26
+Overall: **3 of 10 tasks done** · Phase A complete (model corrected by its
+own prospective test) · Phase B next · B.3 decision deferred to Phase B
+entry · last updated 2026-12-26
 
 Legend: ⬜ Not started · 🔄 In progress (note the branch) · ✅ Done (PR +
 evidence required — no ✅ without evidence)
 
 | Phase | Tasks | Done | Status |
 |-------|------|------|--------|
-| A — Analysis close-out | 3 | 0 | 🔄 in progress |
-| B — Fixes (cmd/ring + docs) | 4 | 0 | ⬜ gated on A |
+| A — Analysis close-out | 3 | 3 | ✅ mechanism resolved (model corrected) |
+| B — Fixes (cmd/ring + docs) | 4 | 0 | ⬜ next |
 | C — Classifier + report | 2 | 0 | ⬜ gated on B |
 | D — Machine-class gap | 1 | 0 | ⬜ blocked on hardware |
 
@@ -30,6 +31,16 @@ evidence required — no ✅ without evidence)
   own, B.3 is declined-with-rationale (a library change that re-opens §8
   rows 1–3 must earn its cost). If either fix falls short, B.3 is
   reconsidered with the residual gap quantified.
+- **Model correction (2026-12-26, Phase A)**: the plan's original
+  wake-cap formula (`wakeRate × liveCap × 0.5`) fit all 5 ms suite cells
+  but was a degenerate fit — numerically identical to the true
+  `liveCapacity/BackoffDuration` at the suite's fixed cadence. A.2's
+  frequency lever broke the tie (wake ×5 → rate ×1.18, refuting any
+  `wakeRate` term); the capacity lever confirmed (×4 capacity → ×4.07
+  rate). Plan Background rewritten around the producer full-reject
+  backoff cycle; B.1's rationale strengthened (it removes the cycle
+  entirely), B.2 extended (auto-size also couples total to the wake
+  interval — the 256-slot/1 ms discovery).
 - Machine protocol: hp5 idle-gated as before (loadavg logged per step,
   contaminated steps discarded and documented, never recorded).
 
@@ -39,9 +50,9 @@ evidence required — no ✅ without evidence)
 
 | Task | Description | Status | Date | Evidence |
 |---|---|---|---|---|
-| A.1 | Fit the harvest-cap model across all 24 shard-set cells; record residuals | ⬜ | — | — |
-| A.2 | Prospective reproduction: 8p×100 64-shard SleepBackoff cell with (a) ring auto-size ×4, (b) `-frequency=1ms`; predictions per the model | ⬜ | — | — |
-| A.3 | Replace the hypothesis paragraph in STRATEGY-TEST-ANALYSIS.md with the resolved mechanism, formula, fit table, and A.2 confirmation | ⬜ | — | — |
+| A.1 | Fit the harvest-cap model across all 24 shard-set cells; record residuals | ✅ | 2026-12-26 | Stay-on-shard cells (SleepBackoff −0.2/−1.0/−1.2/−2.5%, AdaptiveBackoff −0.2/−0.2/+0.3/−1.3%) fit `liveCapacity/BackoffDuration`; movers offered-bound with retry overhead (Hybrid −1%, NextShard −1 to −6%, RandomShard −3 to −14%); SpinThenYield compounds spinner starvation (−29/−48% at 32/64sh, drops 62–90%) — ceiling-only prediction, recorded as such. Script + table in `/tmp/shardfit/` (local), source logs `mq5/d55-shard-out/logs/` (hp5) |
+| A.2 | Prospective reproduction: capacity lever (ring ×4) and wake-rate lever (1 ms/2 ms, ring fixed); ×3 reps each | ✅ | 2026-12-26 | `~/a2-harvest/` on hp5 (a2.sh, a2b.sh, a2c.sh + logs + load log). Medians: ring×4 587.2 (predicted 594), 1 ms auto-ring 36.5 (32-slot live capacity — auto-size couples total to wake interval: new finding), 1 ms fixed-ring 170.9, 2 ms fixed-ring 153.6 (predicted 148.5; the +15% is the weak sip-frequency lift). **Refuted the plan's `wakeRate` term** (×5 wakes → ×1.18 rate); capacity lever linear (×4.07) |
+| A.3 | Replace the hypothesis paragraph in STRATEGY-TEST-ANALYSIS.md with the resolved mechanism, formula, and A.2 confirmation | ✅ | 2026-12-26 | STRATEGY-TEST-ANALYSIS.md shard-scaling section: mechanism resolved paragraph (backoff cycle, formula, both levers, 98%-idle pprof, mover escape-by-construction, user levers); PLAN-SHARD-SCALING.md Background rewritten (corrected model, degeneracy note, lever table) |
 
 ## Phase B — Fixes (gated on A)
 

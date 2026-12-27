@@ -94,9 +94,13 @@ fullness (59–77k in 10 s, all against each producer's own home shard).
   the loop exits on its empty streak — the `liveCapacity/BackoffDuration`
   cycle persists. With sufficient depth (B.2) the loop turns 64-item sips
   into full 1000-item batches (itemsP50 64→311, maxItems 146→1000, ~5×
-  fewer walks per item, lower drain latency). Keep it, as the complement
-  to B.2. Drain-histogram semantics: one entry per *wake* (aggregate of
-  the loop) to preserve the D2.x freeze.
+  fewer walks per item, lower drain latency). **Decision (2026-12-26,
+  full suites): declined and reverted** — with the floor in place every
+  suite cell needs at most one walk (arrivals per wake ≤ `maxItems`),
+  so the loop adds no throughput, and its extra walks steal CPU from
+  the retry-storming movers on 2 cores (NextShard/RandomShard 8-shard
+  cells regressed 4–8%, below the ±2% acceptance band). The single-walk
+  consumer stays; the rationale is recorded at the call site.
 - **B.2 Auto-size depth floor** (the sizing fix). `cmd/ring`'s ring
   auto-size couples total capacity to the wake interval (A.2's third row:
   a 1 ms wake auto-sizes to 256 slots — 4-deep shards) and then divides
@@ -111,6 +115,11 @@ fullness (59–77k in 10 s, all against each producer's own home shard).
   move to the next shard, return home when it succeeds. Library change
   (root + v2), so it re-opens §8 rows 1–3 measurement; keep opt-in as a
   strategy variant rather than changing SleepBackoff semantics.
+  **Decision (2026-12-26): declined** — B.2 alone lifted the collapsing
+  cells to 99.6–100.0% (see acceptance below), so per the recorded
+  rule the library change earns nothing; revisit only if a workload
+  emerges where sizing cannot be fixed (hard memory caps with high
+  shard counts).
 - **B.4 Guidance.** README: `RingShards` should not exceed
   `~2 × GOMAXPROCS` unless a shard-moving strategy is used; document the
   `-backoff` default (10 ms) as the cycle parameter it is — the collapse
@@ -123,6 +132,18 @@ expected at 32/64 shards (from 18%); NextShard/Hybrid/RandomShard within
 unchanged); contention suite unchanged. If B.3 is taken: §8 rows 1–3
 re-measured (root + v2), same protocol. 24-core (l) shard-set re-run for
 no-regression on wide machines.
+
+**Recorded (2026-12-26, hp5, `~/b-accept`)**: met. SleepBackoff/
+AdaptiveBackoff 797.1–800.2 Mb/s (99.6–100.0%) at every shard count;
+Hybrid ±0.5%; NextShard −1.1%/+0.5%/+15.3%/+11.0%; RandomShard 8sh
+−3.4% is cell noise (×5 standalone spread 700.7–776.0, identical code
+path — the floor does not bind at shards = producers; recorded in the
+analysis doc). Consumer cadence ceilings ±0.5% (1145.6/574.9/232.0 vs
+1144.5/573.6/232.0); contention backoff family unchanged, movers ±2.4%.
+B.1 declined on measured evidence (see its entry); B.3 declined per
+the rule above — no library change shipped, so §8 stays frozen. The
+24-core (l) re-run is pending machine availability (VM workload holds
+load 8–55); it joins D.1's machine-class sweep when free.
 
 ## Phase C — Classifier + report (small)
 

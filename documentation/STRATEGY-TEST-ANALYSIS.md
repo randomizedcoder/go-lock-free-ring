@@ -228,6 +228,45 @@ Artifacts: `~/mq5` on hp5 (`d55-{contention,shard,consumer}-run.txt`, load
 logs, auto-profiles for degraded cells); classification runs D4.5 in
 `~/mq2`–`~/mq6`; overhead A/Bs in `~/mq`–`~/mq6`.
 
+### Post-fix re-run (2026-12-26, per-shard depth floor — B.2)
+
+`cmd/ring`'s ring auto-size now applies a per-shard depth floor (each
+home shard must absorb one producer's arrivals between wakes), which
+sizes the 64-shard cell's ring 1024 → 8192. Full suite re-run on the
+same machine ([PLAN-SHARD-SCALING.md](PLAN-SHARD-SCALING.md) Phase B):
+
+| Strategy | 8 sh | 16 sh | 32 sh | 64 sh |
+|---|---|---|---|---|
+| SleepBackoff | 797.6 | 798.4 | 798.7 | 797.1 |
+| AdaptiveBackoff | 798.8 | 800.2 | 798.3 | 798.6 |
+| Hybrid | 796.0 | 793.1 | 794.6 | 789.4 |
+| NextShard | 776.6 | 793.0 | 792.3 | 790.7 |
+| RandomShard | 749.0¹ | 790.8 | 792.7 | 787.1 |
+| SpinThenYield | 771.4* | 775.2* | 777.2* | 766.5* |
+
+(\* SpinThenYield cells still fail validation on drop rate, 2.3–4.1%
+— its residual spinner interference, unchanged by ring size. ¹ the 8-shard
+RandomShard cell is variance-dominated on 2 cores: ×5 standalone runs
+spread 700.7–776.0, median 712.9, with an identical code path — the
+floor does not bind at shards = producers, so this is cell noise, not
+regression.)
+
+The collapse is eliminated at every shard count for both stay-on-shard
+backoff strategies (18% → 99.6–100.0% of expected), and the mover
+cells are within ±2% of their pre-fix values except where improved
+(NextShard 32/64sh +15.3/+11.0%). The consumer-scaling cadence
+ceilings are unchanged to ±0.5% (1145.6/574.9/232.0 vs 1144.5/573.6/
+232.0 Mb/s), and the contention suite's backoff family is unchanged.
+A drain-until-quota consumer re-walk (B.1) was implemented, measured,
+and **declined**: it does not remove the backoff cycle on its own
+(152.2 Mb/s with the old ring — the consumer sleeps while shallow home
+shards fill), and with the floor every suite cell needs at most one walk,
+so its extra walks only stole CPU from the retry-storming movers
+(NextShard/RandomShard 8-shard cells regressed 4–8%).
+
+Artifacts: `~/b-accept` on hp5 (gate cells, three suite runs with
+per-step load logs, the ×5 RandomShard variance series).
+
 ## Future Work
 
 Everything the original instrumentation design called for is implemented

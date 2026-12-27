@@ -4,9 +4,10 @@ Tracking document for [PLAN-SHARD-SCALING.md](PLAN-SHARD-SCALING.md);
 updated in the same PR as the work it records. Evidence links point at hp5
 artifact archives or in-repo tests/docs.
 
-Overall: **3 of 10 tasks done** · Phase A complete (model corrected by its
-own prospective test) · Phase B next · B.3 decision deferred to Phase B
-entry · last updated 2026-12-26
+Overall: **5 of 10 tasks done, 2 declined with rationale** · Phase A
+complete (model corrected by its own prospective test) · Phase B complete
+(B.2 floor + B.4 guidance; B.1 and B.3 declined on measured evidence) ·
+Phase C next · last updated 2026-12-26
 
 Legend: ⬜ Not started · 🔄 In progress (note the branch) · ✅ Done (PR +
 evidence required — no ✅ without evidence)
@@ -14,7 +15,7 @@ evidence required — no ✅ without evidence)
 | Phase | Tasks | Done | Status |
 |-------|------|------|--------|
 | A — Analysis close-out | 3 | 3 | ✅ mechanism resolved (model corrected) |
-| B — Fixes (cmd/ring + docs) | 4 | 0 | ⬜ next |
+| B — Fixes (cmd/ring + docs) | 4 | 2 (+2 declined) | ✅ B.2/B.4 done; B.1/B.3 declined |
 | C — Classifier + report | 2 | 0 | ⬜ gated on B |
 | D — Machine-class gap | 1 | 0 | ⬜ blocked on hardware |
 
@@ -58,10 +59,10 @@ evidence required — no ✅ without evidence)
 
 | Task | Description | Status | Date | Evidence |
 |---|---|---|---|---|
-| B.1 | Consumer drain-until-quota loop in `cmd/ring` (re-walk until `maxItems` or two consecutive empty walks; per-wake histogram aggregation preserved) | ⬜ | — | — |
-| B.2 | Auto-size per-shard depth floor: `perShardDepth ≥ multiplier × arrivalsPerWake / min(producers, numShards)` | ⬜ | — | — |
-| B.3 | (optional, decision deferred) Full-reject shard rotation for stay-on-shard strategies as an opt-in variant | ⬜ | — | — |
-| B.4 | README guidance: `RingShards` vs `GOMAXPROCS` for stay-on-shard strategies | ⬜ | — | — |
+| B.1 | Consumer drain-until-quota loop in `cmd/ring` (re-walk until `maxItems` or two consecutive empty walks; per-wake histogram aggregation preserved) | 🚫 declined | 2026-12-26 | Implemented, measured, reverted. Two falsifications: (1) B.1 alone leaves the collapse at 152.2 Mb/s on the old 1024 ring — the consumer sleeps while shallow home shards fill, so the backoff cycle persists (`~/b-accept` gate cell sb64-1024); (2) with the B.2 floor every suite cell needs at most one walk (arrivals/wake ≤ maxDrainPerWake), so the loop adds no throughput — and its extra walks steal CPU from retry-storming movers on 2 cores (NextShard/RandomShard 8-shard cells regressed 4–8%, below the ±2% band). Reverted in the same branch; rationale recorded at the call site and in the plan |
+| B.2 | Auto-size per-shard depth floor: `perShardDepth ≥ multiplier × arrivalsPerWake / min(producers, numShards)` | ✅ | 2026-12-26 | `CalculateRingSize` gains a `ringShards` parameter and the floor (where shards ≤ producers it never binds — pinned by tests). Full acceptance on hp5 (`~/b-accept`): SleepBackoff/AdaptiveBackoff 797.1–800.2 Mb/s (99.6–100.0%) at every shard count, from 18%; SpinThenYield 32/64sh 210/77 → 777/767; consumer cadence ceilings ±0.5% (1145.6/574.9/232.0); contention backoff family unchanged. The 1 ms auto-size coupling fixed (256 → 2048). RandomShard 8sh −3.4% is cell noise: ×5 spread 700.7–776.0, identical code path |
+| B.3 | (optional, decision deferred) Full-reject shard rotation for stay-on-shard strategies as an opt-in variant | 🚫 declined | 2026-12-26 | Per the recorded decision rule: B.2 alone lifted the collapsing cells to acceptance (99.6–100.0%), so the library change — which would re-open §8 rows 1–3 measurement in both modules — earns nothing. Declined with rationale; revisit only if a workload emerges where sizing cannot be fixed (e.g. hard memory caps with high shard counts) |
+| B.4 | README guidance: `RingShards` vs `GOMAXPROCS` for stay-on-shard strategies | ✅ | 2026-12-26 | README Configuration Recommendations: stay-on-shard shard-count-vs-depth paragraph with the `liveShards × shardCapacity / backoffDuration` collapse formula, shard-mover alternatives, the `-backoff` lever, and the auto-size floor note |
 
 Acceptance (hp5 shard-set re-run): SleepBackoff/AdaptiveBackoff ≥ 90% of
 expected at 32/64 shards (from 18%); NextShard/Hybrid/RandomShard within

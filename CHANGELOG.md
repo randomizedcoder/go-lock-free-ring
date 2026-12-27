@@ -10,6 +10,50 @@ module).
 The format follows [Keep a Changelog](https://keepachangelog.com); the
 project uses semantic versioning.
 
+## [v1.2.0] — 2026-12-26
+
+Root module. The shard-scaling campaign
+([PLAN-SHARD-SCALING.md](documentation/PLAN-SHARD-SCALING.md)): the
+64-shard collapse is resolved, its classifier verdict shipped, and the
+matrices now cover four machine classes. The library API is unchanged
+from v1.1.0; the changes are the `cmd/ring` harness, the
+`integration-tests` classifier, and documentation. (The nested v2 module
+is unchanged since v2.1.0 — no v2 tag for this release.)
+
+### Fixed
+
+- `cmd/ring` ring auto-size no longer couples total capacity to the
+  consumer's wake interval: a per-shard depth floor sizes the ring so
+  each home shard can absorb one producer's arrivals between wakes
+  (`ring 1024 → 8192` for the 8-producer 64-shard cell; `256 → 2048`
+  at a 1 ms wake). With stay-on-shard strategies this removes the
+  collapse from 18% to 99.6–100.0% of expected rate on every machine
+  class measured (2-core, 4-thread, 6-thread SMT); an explicit
+  `-ringSize` still overrides the floor — by design, and the classifier
+  names the resulting signature.
+
+### Added
+
+- Classifier verdict `shard-harvest-cap` (advisory, pure, tested):
+  names the resolved shard-scaling signature — achieved far below the
+  consumer's own drain capacity, full rejections present but bounded
+  (blocked-and-sleeping producers: 0.13–0.61 rejects/write, versus
+  3–273 for movers and spinners), casFail quiet, ring near empty in
+  tail stats. Validated out-of-sample on 144 suite cells across two new
+  machine classes: zero false positives.
+- Compound verdict `consumer-drain-bound+spinner-starved`: when the
+  consumer-drain-bound signature closes and the spinner condition
+  (SpinThenYield, producers > GOMAXPROCS) holds simultaneously, both
+  are named instead of silently preferring the first.
+- Machine-class sweep (D.1): the strategy matrices now cover 2-core,
+  4-thread SMT (2 physical cores), 6-thread SMT (3 physical cores),
+  and 24-core — consumer cadence ceilings are machine-class invariant
+  (±1%); the 2-core mover variance collapses on ≥4 threads;
+  SpinThenYield drops are non-monotonic in GOMAXPROCS (recorded as a
+  measured observation, mechanism untested).
+- README configuration guidance for stay-on-shard strategies (shard
+  count vs depth, the collapse formula, the `-backoff` lever).
+
 ## [v2.1.0] — 2026-12-26
 
 Generics module. Same diagnostics suite as v1.1.0, typed.

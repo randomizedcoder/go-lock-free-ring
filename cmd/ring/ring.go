@@ -87,15 +87,6 @@ var (
 // writeConfig holds the configuration for WriteWithBackoff
 var writeConfig ring.WriteConfig
 
-const (
-	// maxDrainPerWake bounds a consumer wake's harvest; with
-	// drain-until-quota it is the quota the wake re-walks toward.
-	maxDrainPerWake = 1000
-	// drainEmptyStreak bounds the re-walk loop: two consecutive
-	// empty walks return the consumer to ticker cadence.
-	drainEmptyStreak = 2
-)
-
 func main() {
 	os.Exit(run())
 }
@@ -369,10 +360,6 @@ func consumer(ctx context.Context, wg *sync.WaitGroup,
 	var insertedThisPeriod, trimmedThisPeriod uint64
 	lastStatsTime := time.Now()
 
-	// Reused drain buffer: ReadBatchInto overwrites it per walk and the
-	// items are inserted before the next walk overwrites them.
-	batchBuf := make([]any, 0, maxDrainPerWake)
-
 	// trimOldest applies the rolling-window trim; split out so the diag
 	// branch can time it without touching the loop body.
 	trimOldest := func() {
@@ -403,47 +390,30 @@ func consumer(ctx context.Context, wg *sync.WaitGroup,
 			return
 
 		case <-ticker.C:
-			// Drain-until-quota: a single walk harvests at most
-			// liveShards × perShardDepth items, so when stay-on-shard
-			// producers concentrate into few shards, one walk leaves home
-			// shards full and the producers enter the write-backoff cycle
-			// (sustained ≈ liveCapacity/BackoffDuration — the 64-shard
-			// collapse, PLAN-SHARD-SCALING.md). Re-walk until the wake
-			// reaches maxDrainPerWake or the ring yields nothing twice in
-			// a row; the empty-streak bound keeps idle cells at ticker
-			// cadence and the quota bounds the loop's total work at one
-			// full batch per wake.
-			total := 0
-			emptyStreak := 0
-			var insertNs time.Duration
-			for total < maxDrainPerWake && emptyStreak < drainEmptyStreak {
-				batch := r.ReadBatchInto(batchBuf, maxDrainPerWake-total)
-				if len(batch) == 0 {
-					emptyStreak++
-					continue
-				}
-				emptyStreak = 0
-				total += len(batch)
-				var insStart time.Time
+			// Single walk per wake. A drain-until-quota re-walk loop was
+			// measured (PLAN-SHARD-SCALING.md B.1, declined): it does not
+			// remove the producer backoff cycle on its own (the consumer is
+			// asleep when shallow home shards fill), and with adequately
+			// sized shards every suite cell needs at most one walk — the
+			// loop only added consumer CPU that the retry-storming movers
+			// needed (8-shard cells regressed 4–8% on 2 cores).
+			items := r.ReadBatch(1000)
+			var insertStart time.Time
+			if diagEnabled {
+				diag.consumer.wake(len(items))
+				insertStart = time.Now()
+			}
+			for _, item := range items {
+				pkt := item.(*Packet)
 				if diagEnabled {
-					insStart = time.Now()
+					diag.consumer.latency.record(time.Now().UnixNano() - pkt.EnqueuedAt)
 				}
-				for _, item := range batch {
-					pkt := item.(*Packet)
-					if diagEnabled {
-						diag.consumer.latency.record(time.Now().UnixNano() - pkt.EnqueuedAt)
-					}
-					tree.ReplaceOrInsert(pkt)
-					insertedThisPeriod++
-					consumedCount.Add(1)
-				}
-				if diagEnabled {
-					insertNs += time.Since(insStart)
-				}
+				tree.ReplaceOrInsert(pkt)
+				insertedThisPeriod++
+				consumedCount.Add(1)
 			}
 			if diagEnabled {
-				diag.consumer.wake(total)
-				diag.consumer.insertNs += insertNs
+				diag.consumer.insertNs += time.Since(insertStart)
 				trimStart := time.Now()
 				trimOldest()
 				diag.consumer.trimNs += time.Since(trimStart)

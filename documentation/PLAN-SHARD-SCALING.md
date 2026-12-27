@@ -84,18 +84,19 @@ fullness (59–77k in 10 s, all against each producer's own home shard).
 
 ## Phase B — Fixes (cmd/ring + docs; gated on A)
 
-- **B.1 Consumer drain-until-quota loop** (the general fix). The consumer
+- **B.1 Consumer drain-until-quota loop** (harvest efficiency). The consumer
   wake re-walks `ReadBatchInto` until it reaches `maxItems` or sees two
-  consecutive empty walks, bounded so idle cells don't spin. Under the
-  corrected model this attacks the cycle directly: keeping the home
-  shards non-full means producers never enter the 10 ms backoff sleep, so
-  the `liveCapacity/BackoffDuration` ceiling disappears for any ring
-  size — the producers pace at their offered rate instead. Drain-histogram
-  semantics: one entry per *wake* (aggregate of the loop) to preserve
-  the D2.x freeze. Verify the empty-walk bound under an 8-producer refill
-  cadence (~1 item per 14.5 µs aggregate) — two consecutive empties may
-  rarely trigger once the loop is keeping up; the bound needs a time or
-  empty-streak budget that cannot pin a core.
+  consecutive empty walks, bounded so idle cells don't spin. *Correction
+  (2026-12-26 gate run): this is NOT the general fix the plan originally
+  claimed* — with a shallow ring (the 1024-slot 64-shard cell, B.1 alone)
+  the measured rate stays 152 Mb/s: the consumer is asleep when the home
+  shards fill between wakes, and the producers are mid-backoff-sleep when
+  the loop exits on its empty streak — the `liveCapacity/BackoffDuration`
+  cycle persists. With sufficient depth (B.2) the loop turns 64-item sips
+  into full 1000-item batches (itemsP50 64→311, maxItems 146→1000, ~5×
+  fewer walks per item, lower drain latency). Keep it, as the complement
+  to B.2. Drain-histogram semantics: one entry per *wake* (aggregate of
+  the loop) to preserve the D2.x freeze.
 - **B.2 Auto-size depth floor** (the sizing fix). `cmd/ring`'s ring
   auto-size couples total capacity to the wake interval (A.2's third row:
   a 1 ms wake auto-sizes to 256 slots — 4-deep shards) and then divides

@@ -20,6 +20,7 @@ import (
 const (
 	ClassConsumerDrainBound = "consumer-drain-bound"
 	ClassSpinnerStarved     = "spinner-starved"
+	ClassShardHarvestCap    = "shard-harvest-cap"
 	ClassWriterContention   = "writer-contention"
 	ClassShardImbalance     = "shard-imbalance"
 	ClassUndetermined       = "undetermined"
@@ -78,6 +79,15 @@ const (
 	// STATUS decision log).
 	spinnerOversubscription = 1.0
 
+	// shard-harvest-cap: full rejections are present (≥ 5% of writes —
+	// the dual of writer-contention's < 5%) but bounded — a blocked
+	// producer sleeps between reject episodes, so it rejects far less
+	// than once per successful write, while movers and spinners retry
+	// at CAS speed. Measured (2026-12-26, hp5): blocked stay-on-shard
+	// cells 0.13–0.61 rejects/write; NextShard/RandomShard 3–273;
+	// SpinThenYield 3–137. The 2.0 ceiling sits in that gap.
+	harvestCapRejectCeiling = 2.0
+
 	// shard-imbalance: a shard losing CAS races > 5× more than the median
 	// shard.
 	shardImbalanceRatio = 5.0
@@ -103,6 +113,9 @@ func Classify(tc TestCase, m *ParsedMetrics) Classification {
 		return c
 	}
 	if c, ok := classifySpinnerStarved(tc, m); ok {
+		return c
+	}
+	if c, ok := classifyShardHarvestCap(tc, m); ok {
 		return c
 	}
 	if c, ok := classifyWriterContention(tc, m); ok {
@@ -199,6 +212,79 @@ func classifySpinnerStarved(tc TestCase, _ *ParsedMetrics) (Classification, bool
 			fmt.Sprintf("strategy=SpinThenYield with %d producers > GOMAXPROCS(%d)",
 				tc.Producers, gmp),
 			"spinners starve the consumer's threads (verified 32p matrix signature)",
+		},
+	}, true
+}
+
+// classifyShardHarvestCap implements the verified shard-scaling
+// signature (PLAN-SHARD-SCALING.md Phase A, confirmed prospectively):
+// stay-on-shard producers concentrate into the few shards they own, the
+// consumer harvests only those shards each wake, and the producers ride
+// out the write-backoff between refills — sustained ≈ liveShards ×
+// shardDepth / backoffDuration, far below both the offered rate and the
+// consumer's own drain capacity. Conditions (all measured on the
+// 2026-12-26 hp5 cells; see the constant block for the numbers):
+//
+//   - achieved < 95% of the consumer's drain capacity — the consumer is
+//     not the constraint (the 95–105% band is consumer-drain-bound's)
+//   - fullRejected ≥ 5% of writes — producers are blocked on full home
+//     shards (dual of writer-contention's < 5%)
+//   - fullRejected < 2× writes — blocked-and-sleeping, not a retry storm
+//   - casFail ≤ 50% of writes — the reject channel dominates; mixed
+//     cells fall to undetermined rather than guessing a channel
+//   - ringLen < 50% in tail stats — capacity exists
+//
+// Two plan-draft conditions were dropped on measured evidence: a low
+// idle-wake fraction (the 1 ms-wake cells idle at 44–82% while still
+// harvest-capped — the fraction tracks wake/backoff cadence, not the
+// pathology) and itemsP99 < 0.5×maxItems (positives sit at 0.87–0.99).
+func classifyShardHarvestCap(tc TestCase, m *ParsedMetrics) (Classification, bool) {
+	d := m.Diagnostics
+	if d == nil || d.Writes == 0 || len(m.IntervalStats) == 0 {
+		return Classification{}, false
+	}
+	durationSec := tc.Duration.Seconds()
+	if durationSec <= 0 || d.Wakes == 0 || d.ItemsP99 <= 0 {
+		return Classification{}, false
+	}
+
+	// The consumer's drain capacity must not explain the achieved rate.
+	wakeRate := float64(d.Wakes) / durationSec
+	drainCapacityMb := wakeRate * float64(d.ItemsP99) * float64(tc.PacketSize) * 8 / 1e6
+	if drainCapacityMb <= 0 || m.AverageRate >= (1-drainTolerance)*drainCapacityMb {
+		return Classification{}, false
+	}
+
+	// Producers blocked on full home shards — present, but bounded.
+	if float64(d.FullRejected) < fullRejectFraction*float64(d.Writes) {
+		return Classification{}, false
+	}
+	if float64(d.FullRejected) >= harvestCapRejectCeiling*float64(d.Writes) {
+		return Classification{}, false
+	}
+	if float64(d.CasFail) > casFailFraction*float64(d.Writes) {
+		return Classification{}, false
+	}
+
+	// Capacity exists: the ring is (mostly) empty in the tail stats.
+	tail := m.IntervalStats[len(m.IntervalStats)-1]
+	if tail.RingCap <= 0 || float64(tail.RingLen) >= ringHighFraction*float64(tail.RingCap) {
+		return Classification{}, false
+	}
+
+	expectedPerWake := tc.ExpectedTotalRate() * 1e6 / 8 /
+		float64(tc.PacketSize) / wakeRate
+	return Classification{
+		Name:       ClassShardHarvestCap,
+		Confidence: ConfidenceHigh,
+		Evidence: []string{
+			fmt.Sprintf("achieved %.1f Mb/s < %.0f%% of drain capacity %.1f Mb/s (itemsP99=%d × %.1f wakes/s × %dB) — the consumer is not the constraint",
+				m.AverageRate, 100*(1-drainTolerance), drainCapacityMb, d.ItemsP99, wakeRate, tc.PacketSize),
+			fmt.Sprintf("harvest p99 %d items vs %.0f expected per wake", d.ItemsP99, expectedPerWake),
+			fmt.Sprintf("fullRejected %d / writes %d = %.0f%% — producers blocked on full home shards",
+				d.FullRejected, d.Writes, 100*float64(d.FullRejected)/float64(d.Writes)),
+			fmt.Sprintf("ringLen %d/%d < %.0f%% in tail stats — capacity exists", tail.RingLen, tail.RingCap, 100*ringHighFraction),
+			"stay-on-shard producers concentrate into the shards they own; sustained ≈ liveShards × shardDepth / backoffDuration — deepen shards or move between them (PLAN-SHARD-SCALING.md)",
 		},
 	}, true
 }

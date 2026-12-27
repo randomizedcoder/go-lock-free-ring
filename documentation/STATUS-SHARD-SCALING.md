@@ -4,10 +4,11 @@ Tracking document for [PLAN-SHARD-SCALING.md](PLAN-SHARD-SCALING.md);
 updated in the same PR as the work it records. Evidence links point at hp5
 artifact archives or in-repo tests/docs.
 
-Overall: **5 of 10 tasks done, 2 declined with rationale** · Phase A
+Overall: **6 of 10 tasks done, 3 declined with rationale** · Phase A
 complete (model corrected by its own prospective test) · Phase B complete
 (B.2 floor + B.4 guidance; B.1 and B.3 declined on measured evidence) ·
-Phase C next · last updated 2026-12-26
+Phase C complete (C.1 verdict shipped; C.2 declined — no new machine shows
+the overlap) · Phase D blocked on hardware · last updated 2026-12-26
 
 Legend: ⬜ Not started · 🔄 In progress (note the branch) · ✅ Done (PR +
 evidence required — no ✅ without evidence)
@@ -16,7 +17,7 @@ evidence required — no ✅ without evidence)
 |-------|------|------|--------|
 | A — Analysis close-out | 3 | 3 | ✅ mechanism resolved (model corrected) |
 | B — Fixes (cmd/ring + docs) | 4 | 2 (+2 declined) | ✅ B.2/B.4 done; B.1/B.3 declined |
-| C — Classifier + report | 2 | 0 | ⬜ gated on B |
+| C — Classifier + report | 2 | 1 (+1 declined) | ✅ C.1 done; C.2 declined |
 | D — Machine-class gap | 1 | 0 | ⬜ blocked on hardware |
 
 ---
@@ -74,8 +75,8 @@ suite unchanged; 24-core (l) shard-set re-run clean. If B.3 is taken:
 
 | Task | Description | Status | Date | Evidence |
 |---|---|---|---|---|
-| C.1 | `shard-harvest-cap` verdict: rule (degraded + `itemsP99 < 0.5×maxItems` + `idleWakes` low + tail `ringLen` low + `fullRejected > 0`), design §7.2 table + ordering, classifier + tests | ⬜ | — | — |
-| C.2 | Compound verdict for the §7.2 extreme-oversubscription overlap — only if it recurs in new runs | ⬜ | — | — |
+| C.1 | `shard-harvest-cap` verdict: rule (degraded + `itemsP99 < 0.5×maxItems` + `idleWakes` low + tail `ringLen` low + `fullRejected > 0`), design §7.2 table + ordering, classifier + tests | ✅ | 2026-12-26 | Shipped with two draft conditions corrected on measured evidence (idle fraction dropped — 1 ms-wake positives idle 44–82%; p99<0.5×max dropped — positives at 0.87–0.99): implemented as achieved < 95% of drain capacity + fullRejected/writes ∈ [0.05, 2) (new ceiling: blocked 0.13–0.61 vs movers/spinners 3–273 rejects/write) + casFail ≤ 50% + tail ringLen < 50%; ordered after spinner-starved, before writer-contention (§7.2 records why). Verified on all 24 pre-fix suite cells + post-B.2 gates: fires on the 6 collapsed stay-on-shard cells and the user-sized 1024-ring gate cell (145.2 Mb/s on a post-fix binary), silent on movers, STY, consumer-drain-bound, and post-fix cells. Fixtures: 4 committed (pre-fix 64sh/16sh, post-B.2 user-1024, post-B.2 auto) + 9 boundary/ordering table cases |
+| C.2 | Compound verdict for the §7.2 extreme-oversubscription overlap — only if it recurs in new runs | 🚫 declined | 2026-12-26 | The overlap (consumer-drain ∧ spinner on 16–32p SpinThenYield) remains reported by hp5 alone — the b-accept re-run reproduces it on the same machine class (16p STY 20/50ms cells classify consumer-drain-bound with the spinner condition also true), but no new machine has contributed it; the plan's condition ('more machines contribute runs that show it recurring') is not met. The §7.2 rule-order note already records the deliberate ordering; revisit when D.1's machine-class sweep brings a second reporter |
 
 ## Phase D — Machine-class gap (blocked on hardware)
 

@@ -152,6 +152,24 @@ load 8–55); it joins D.1's machine-class sweep when free.
   `ringLen` low + `fullRejected > 0`. Design §7.2 rule table + ordering
   (before `spinner-starved`? — it shares the low-ringLen shape with
   nothing else, so order is cheap to pin by tests).
+  **Implemented (2026-12-26) with two draft conditions corrected on
+  measured evidence** (the collapsing cells + the A.2 frequency
+  variants): `idleWakes low` dropped (the 1 ms-wake positives idle at
+  44–82% — the fraction tracks wake/backoff cadence, not the pathology)
+  and `itemsP99 < 0.5 × maxItems` dropped (positives sit at 0.87–0.99);
+  the implemented signature is achieved < 95% of drain capacity (the
+  complement of consumer-drain-bound's ±5% band) + fullRejected/writes
+  ∈ [0.05, 2) (the ceiling is new: blocked-and-sleeping producers
+  measure 0.13–0.61 rejects/write, movers and spinners 3–273 — the
+  ceiling excludes retry storms) + casFail ≤ 50% (dual of
+  writer-contention) + tail ringLen < 50%. Ordered after
+  `spinner-starved` (STY reject counts are spin-polluted; the ceiling
+  already excludes them, ordering is belt-and-braces) and before
+  `writer-contention` (channel-exclusive by construction). Verified
+  against all 24 pre-fix suite cells and the post-B.2 gate cells: fires
+  on the 6 collapsed stay-on-shard cells + the user-sized 1024-ring
+  gate cell; silent on every mover, STY, consumer-drain-bound, and
+  post-fix cell. Fixtures + boundary tests committed.
 - **C.2 Compound verdict** for the extreme-oversubscription overlap
   recorded in §7.2's rule-order note (spinner-starved ∧ consumer-drain) —
   only if more machines contribute runs that show it recurring.

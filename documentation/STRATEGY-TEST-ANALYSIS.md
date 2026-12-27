@@ -345,6 +345,91 @@ classification re-runs must use the suite-recorded rates.
 Artifacts: `~/d1` on hp5 (`d1.log` load record, gate cells, six suite
 runs with reports and auto-profiles).
 
+### Deferred 24-thread no-regression + 8-thread class (2026-12-27)
+
+Closes the Phase B deferral (the 24-core no-regression re-run) and
+extends the D.1 sweep with two more machine classes. Trees at `3af1a11`
+(8t, same as D.1) and `9e59a87`/v1.2.0 (24t). Gate cells now cover
+five classes:
+
+| Gate cell (8p×100 Mb/s, 64 shards) | 2-core | 4t | 6t | 8t | 24t |
+|---|---|---|---|---|---|
+| auto-sized (ring 8192) | 798.6 | 798.9 | 799.8 | 798.5 | 800.0 |
+| user ring 1024 (collapses) | 145.2 | 141.6 | 140.8 | 145.0 | 145.9 |
+
+Both user-sized cells classify `shard-harvest-cap`; the floor holds on
+every class measured.
+
+**8t — hp5 full machine** (all 4 physical cores, SMT, CPUs 0–7; a
+mixed-isolation class — CPUs 0–1 are the un-isolated housekeeping pair,
+unlike the clean 4t/6t configs; otherwise idle, load logged per step,
+`~/d8`). Shard suite: movers/Hybrid 99.0–100.0% (792–800 Mb/s);
+SpinThenYield 720.0–725.9 (90.0–90.7%) with 9.22–9.79% drops. Consumer
+cadence ceilings 1599.0/1159.9/578.6/232.0 — within ±1.3% of every other
+class; movers at 5 ms: NextShard 98.6%, RandomShard 99.3%. Contention:
+movers degrade only at 32p (NextShard 373.1 = 93.3%, RandomShard
+362.8 = 90.7%); SpinThenYield fails 8p+ on drops (9.88% at 8p×50,
+rate 90.05%). Classifier: zero harvest-cap suite firings and zero false
+positives on a 4th class; 3 compound + 1 spinner on the 16p
+SpinThenYield cadence cells (16 > 8 — oversubscribed).
+
+**The SpinThenYield drop series gains a 4th point and is genuinely
+non-monotonic**: ~3% (2-core) → ~10% (4t) → ~23% (6t) → **9.5% (8t)** —
+the drop rate peaks at 6 threads and falls when every spinner gets its
+own thread (8 spinners, 8 threads). Observed-only; mechanism untested.
+
+**24t — l2, twin silicon of the baseline machine** (same Threadripper
+PRO 3945WX 12C/24T, same go 1.27.5 via nix develop; a shared server —
+persistent k3s/cilium/prometheus/clickhouse stack plus a QEMU VM,
+loadavg 13–23 logged per step, `~/d24`; tree `9e59a87` = v1.2.0).
+l2 never goes idle, so the deferred no-regression check ran as an
+**asymmetric test**: a cell matching the 2026-12-25 baseline proves the
+load did not interfere; a low cell would be inconclusive and discarded.
+Result — **36/36 cells match the baseline within ±4%, no regression**:
+
+| Zone | l2 post-B.2 | baseline (pre-B.2) | delta |
+|---|---|---|---|
+| 8p×100, 8p×200 (success) | all 100.0%, 0 drops | 100.0% | exact |
+| 16p×100 (success) | all 100.0%; STY 100.0%/0.03% drops | 100.0%; STY 98.2%/1.7% drops | STY +1.8% |
+| 16p×200 (degradation) | 2316.2–2319.9 | 2256.3–2323.6 | −0.2% … +2.8% |
+| 32p×100 movers | 2317.2–2319.8 | 2314.3–2322.3 | −0.2% |
+| 32p×100 SpinThenYield | 693.8, 78.16% drops | 706.9, 77.9% drops | −1.9% |
+| 32p×200 (severe) | 652.3–2319.7 | 627.8–2328.4 | movers −0.3%; STY +3.9% |
+
+The SpinThenYield 32p collapse is structural (32 spinners outnumber 24
+CPUs; the baseline recorded the same signature) and reproduces on twin
+silicon. The retry-heavy cells come in slightly *better* post-B.2 (STY
+16p cells +1.5/+1.8%, Hybrid 16p×200 +2.8%) — consistent with the
+per-shard depth floor giving retrying producers more headroom; recorded
+as measured, causality not isolated.
+
+24t suites (shared-server environment; the matrix above matching an
+idle baseline on twin silicon demonstrates the load does not perturb
+measurements at these offered rates): shard suite 800.0 across every
+strategy × shard count (SpinThenYield included — 8 spinners on 24
+threads); consumer cadence ceilings land exactly on the model
+(1600.0/1159.9/580.0/232.0 = 99.99–100.0% of `wakeRate × maxItems ×
+packetBits`); contention movers pass everywhere (32p: NextShard 99.6%,
+RandomShard 99.8%), SpinThenYield fails only at 32p on drops (395.5 =
+98.9%, 1.07% drops). Classifier: zero harvest-cap suite firings, zero
+false positives on a 5th class, and **no spinner or compound verdicts —
+16 producers on 24 threads are undersubscribed (16 ≤ GOMAXPROCS)**; the
+SpinThenYield 20/50 ms cadence cells close as plain
+`consumer-drain-bound`. The compound verdict thus fires exactly when
+oversubscription holds (2-core/4t/6t/8t) and not when it doesn't.
+
+**Contention movers improve monotonically with thread count** (32p
+NextShard): 81.2% (4t) → 84.2% (6t) → 93.3% (8t) → 99.6% (24t).
+
+The clean-idle 24-core refinement remains armed: a single-shot
+idle-gated watcher on l (`~/d24`; sustained loadavg 1-min < 4 and
+15-min < 6 for 10 minutes) will re-run the three suites when its VM
+workload releases, to confirm the 24t columns under the same idle-gated
+discipline as the other classes.
+
+Artifacts: `~/d8` on hp5, `~/d24` on l2 (`run.log` load record, matrix,
+gates, three suite runs with reports and auto-profiles).
+
 ## Future Work
 
 Everything the original instrumentation design called for is implemented
@@ -374,7 +459,9 @@ What the instrumentation *found* is the forward roadmap:
    D.1/C.2, 2026-12-26: the overlap recurred on the 4-thread and
    6-thread classes and now carries the compound verdict
    `consumer-drain-bound+spinner-starved`.)*
-4. **More machine classes.** *(Partially resolved, D.1: the matrices
-   now cover 2-core, 4-thread SMT, 6-thread SMT, and 24-core; the
-   remaining gap — a clean 8–16-thread idle window on the 24-core
-   machine — is pending its VM workload releasing.)*
+4. **More machine classes.** *(Resolved for the targeted middle and the
+   wide end, 2026-12-27: the matrices cover 2-core, 4-thread SMT,
+   6-thread SMT, 8-thread full-machine, and 24-thread (l2, twin of the
+   baseline machine) — the deferred no-regression check closed 36/36.
+   Remaining refinement: a clean idle 24-core re-run on l, armed as an
+   idle-gated watcher, pending its VM workload.)*

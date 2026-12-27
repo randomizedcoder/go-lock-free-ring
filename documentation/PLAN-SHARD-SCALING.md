@@ -142,8 +142,17 @@ analysis doc). Consumer cadence ceilings ±0.5% (1145.6/574.9/232.0 vs
 1144.5/573.6/232.0); contention backoff family unchanged, movers ±2.4%.
 B.1 declined on measured evidence (see its entry); B.3 declined per
 the rule above — no library change shipped, so §8 stays frozen. The
-24-core (l) re-run is pending machine availability (VM workload holds
-load 8–55); it joins D.1's machine-class sweep when free.
+24-core (l) re-run was pending machine availability (VM workload held
+load 8–80). **Resolved 2026-12-27 on l2** — twin silicon of the
+baseline machine (same Threadripper PRO 3945WX, same go 1.27.5 via
+nix): the strategy-throughput matrix matched the 2026-12-25 baseline
+on 36/36 cells within ±4% (success zones exact; the structural
+SpinThenYield 32p collapse reproduces at −1.9%; retry-heavy cells
+slightly better), run as an asymmetric test under l2's persistent
+shared-server load — a match proves the load did not interfere. No
+regression; recorded in the dated 2026-12-27 section of
+STRATEGY-TEST-ANALYSIS.md. A clean idle-gated refinement on l itself
+remains armed (single-shot watcher).
 
 ## Phase C — Classifier + report (small)
 
@@ -199,9 +208,15 @@ threads; SpinThenYield drops are non-monotonic in GOMAXPROCS (3% → 10%
 → 23% for 8 spinners at 2c/4t/6t — observed, mechanism untested); C.1
 held out-of-sample (zero harvest-cap suite firings, zero false
 positives, first real shard-imbalance firing); the CDB∧spinner overlap
-recurred, triggering C.2 (implemented). The remaining machine-class item
-is the 24-core (l) re-run, pending l's VM workload releasing (load 8–80
-on 24 cores at every check).
+recurred, triggering C.2 (implemented). **Resolved 2026-12-27**: the
+8-thread full-machine class (hp5 CPUs 0–7, mixed isolation) and the
+24-thread class (l2, twin silicon of the baseline machine, shared
+server, asymmetric no-regression test — 36/36 cells match the baseline
+within ±4%) joined the sweep; STY drops are non-monotonic with a peak
+at 6 threads (3% → 10% → 23% → 9.5%); the compound verdict fires on
+every oversubscribed class and correctly not at 16p on 24 threads
+(undersubscribed). A clean idle-gated 24-core refinement on l remains
+armed (single-shot watcher, `~/d24`).
 
 ## Non-goals
 

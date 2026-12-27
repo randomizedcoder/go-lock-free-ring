@@ -4,11 +4,13 @@ Tracking document for [PLAN-SHARD-SCALING.md](PLAN-SHARD-SCALING.md);
 updated in the same PR as the work it records. Evidence links point at hp5
 artifact archives or in-repo tests/docs.
 
-Overall: **6 of 10 tasks done, 3 declined with rationale** · Phase A
-complete (model corrected by its own prospective test) · Phase B complete
-(B.2 floor + B.4 guidance; B.1 and B.3 declined on measured evidence) ·
-Phase C complete (C.1 verdict shipped; C.2 declined — no new machine shows
-the overlap) · Phase D blocked on hardware · last updated 2026-12-26
+Overall: **8 of 10 tasks done, 2 declined with rationale — plan
+complete** · Phase A complete (model corrected by its own prospective
+test) · Phase B complete (B.2 floor + B.4 guidance; B.1 and B.3 declined
+on measured evidence) · Phase C complete (C.1 verdict shipped; C.2
+re-opened by D.1 evidence and implemented) · Phase D complete for the
+available machine classes (4t/6t SMT on hp5's isolcpus; 24-core l re-run
+pending its VM workload) · last updated 2026-12-26
 
 Legend: ⬜ Not started · 🔄 In progress (note the branch) · ✅ Done (PR +
 evidence required — no ✅ without evidence)
@@ -17,8 +19,8 @@ evidence required — no ✅ without evidence)
 |-------|------|------|--------|
 | A — Analysis close-out | 3 | 3 | ✅ mechanism resolved (model corrected) |
 | B — Fixes (cmd/ring + docs) | 4 | 2 (+2 declined) | ✅ B.2/B.4 done; B.1/B.3 declined |
-| C — Classifier + report | 2 | 1 (+1 declined) | ✅ C.1 done; C.2 declined |
-| D — Machine-class gap | 1 | 0 | ⬜ blocked on hardware |
+| C — Classifier + report | 2 | 2 | ✅ C.2 re-opened by D.1 evidence, implemented |
+| D — Machine-class gap | 1 | 1 | ✅ 4t/6t SMT classes; 24-core l pending VM release |
 
 ---
 
@@ -76,10 +78,10 @@ suite unchanged; 24-core (l) shard-set re-run clean. If B.3 is taken:
 | Task | Description | Status | Date | Evidence |
 |---|---|---|---|---|
 | C.1 | `shard-harvest-cap` verdict: rule (degraded + `itemsP99 < 0.5×maxItems` + `idleWakes` low + tail `ringLen` low + `fullRejected > 0`), design §7.2 table + ordering, classifier + tests | ✅ | 2026-12-26 | Shipped with two draft conditions corrected on measured evidence (idle fraction dropped — 1 ms-wake positives idle 44–82%; p99<0.5×max dropped — positives at 0.87–0.99): implemented as achieved < 95% of drain capacity + fullRejected/writes ∈ [0.05, 2) (new ceiling: blocked 0.13–0.61 vs movers/spinners 3–273 rejects/write) + casFail ≤ 50% + tail ringLen < 50%; ordered after spinner-starved, before writer-contention (§7.2 records why). Verified on all 24 pre-fix suite cells + post-B.2 gates: fires on the 6 collapsed stay-on-shard cells and the user-sized 1024-ring gate cell (145.2 Mb/s on a post-fix binary), silent on movers, STY, consumer-drain-bound, and post-fix cells. Fixtures: 4 committed (pre-fix 64sh/16sh, post-B.2 user-1024, post-B.2 auto) + 9 boundary/ordering table cases |
-| C.2 | Compound verdict for the §7.2 extreme-oversubscription overlap — only if it recurs in new runs | 🚫 declined | 2026-12-26 | The overlap (consumer-drain ∧ spinner on 16–32p SpinThenYield) remains reported by hp5 alone — the b-accept re-run reproduces it on the same machine class (16p STY 20/50ms cells classify consumer-drain-bound with the spinner condition also true), but no new machine has contributed it; the plan's condition ('more machines contribute runs that show it recurring') is not met. The §7.2 rule-order note already records the deliberate ordering; revisit when D.1's machine-class sweep brings a second reporter |
+| C.2 | Compound verdict for the §7.2 extreme-oversubscription overlap — only if it recurs in new runs | ✅ | 2026-12-26 | Re-opened: D.1's machine-class sweep reproduced the overlap on both new classes (16p STY cadence cells on 4t and 6t) — the exact trigger the decline was gated on. Implemented: `consumer-drain-bound+spinner-starved` names both conditions when both hold; evidence merges the drain-capacity fit and the spinner condition plus a compound line. Pinned by a table case (fires / not-oversubscribed exclusion) and the measured fixture `compound-drain-spinner-16p-10ms-6t.log` (D.1 6t cell, 16p STY 10ms, GOMAXPROCS=6) |
 
 ## Phase D — Machine-class gap (blocked on hardware)
 
 | Task | Description | Status | Date | Evidence |
 |---|---|---|---|---|
-| D.1 | Run all three scaling suites on a 4–16-core machine; append dated sections | ⬜ | — | — |
+| D.1 | Run all three scaling suites on a 4–16-core machine; append dated sections | ✅ | 2026-12-26 | hp5's isolcpus CPUs 2–7 (nohz_full, rcu_nocbs, performance governor) provided the middle: 4-thread (2 physical cores) and 6-thread (3 physical cores) SMT configs, all three suites on both (`~/d1`, load logged per step). Dated section in STRATEGY-TEST-ANALYSIS.md. The B.2 floor holds on every class (gate cells 798.9/799.8 vs 798.6 on 2-core); cadence ceilings invariant ±1%; mover variance collapses on ≥4 threads; STY drops non-monotonic in GOMAXPROCS (3%→10%→23% at 2c/4t/6t, observed); C.1 validated out-of-sample (0 harvest-cap suite firings, 0 false positives, first shard-imbalance firing); the user-sized 1024 gate cell classifies shard-harvest-cap on both classes (141.6/140.8 Mb/s). 24-core (l) re-run remains pending l's VM workload |

@@ -267,6 +267,84 @@ so its extra walks only stole CPU from the retry-storming movers
 Artifacts: `~/b-accept` on hp5 (gate cells, three suite runs with
 per-step load logs, the ×5 RandomShard variance series).
 
+### D.1 — machine-class sweep (2026-12-26, 4-thread and 6-thread SMT)
+
+Phase D of [PLAN-SHARD-SCALING.md](PLAN-SHARD-SCALING.md). hp5 is an
+AMD Ryzen 5 PRO 2400G (4 cores / 8 threads) whose CPUs 2–7 are kernel
+isolated (`isolcpus`, `nohz_full`, `rcu_nocbs`; performance governor,
+`max_cstate=1`, 2 GB hugepages) — the historical 2-core runs used the
+un-isolated CPUs 0–1, these runs use the isolated set via `taskset`:
+
+- **4t**: CPUs 2–5 — 4 threads on 2 physical cores (SMT), GOMAXPROCS=4
+- **6t**: CPUs 2–7 — 6 threads on 3 physical cores (SMT), GOMAXPROCS=6
+
+Machine otherwise idle; per-step loadavg in `~/d1/d1.log` (entries in the
+4–6 range during suites are the runs' own load on the isolated cores).
+Tree at `3af1a11`. Gate cells (8p×100 Mb/s, 64 shards, SleepBackoff):
+
+| Cell | 2-core | 4t | 6t |
+|---|---|---|---|
+| auto-sized (ring 8192) | 798.6 | 798.9 | 799.8 |
+| user ring 1024 | 145.2 | 141.6 | 140.8 |
+
+The floor holds on every machine class measured; the user-sized collapse
+reproduces identically (p99 = max = 128 — the hard `liveShards ×
+shardDepth` cap) and both gate logs classify `shard-harvest-cap`
+(confidence 1.0). Shard-suite means (8/16/32/64 shards):
+
+| Strategy | 4t | 6t | 2-core (post-B.2) |
+|---|---|---|---|
+| SleepBackoff | 798.2–798.7 | 799.0–800.4 | 797.1–798.7 |
+| AdaptiveBackoff | 797.9–801.0 | 799.0–800.7 | 798.3–800.2 |
+| Hybrid | 791.4–797.7 | 790.9–798.2 | 789.4–796.0 |
+| NextShard | 790.3–797.6 | 791.1–799.3 | 776.6–793.0 |
+| RandomShard | 794.5–797.4 | 790.3–798.9 | 749.0–792.7 |
+| SpinThenYield | 711.5–726.6 (d 8.9–10.7%) | 612.9–619.8 (d 22.5–23.3%) | 766.5–777.2 (d 2.3–4.1%) |
+
+Consumer cadence ceilings are machine-class invariant — the model's
+`wakeRate × maxItems × packetBits` has no GOMAXPROCS term, and the
+numbers agree within ±1%: SleepBackoff 16p 5/10/20/50 ms measured
+1592.4/1150.7/579.9/230.7 (4t) and 1595.2/1153.4/579.9/232.0 (6t)
+against 1590.3/1145.6/574.9/232.0 (2-core). Contention backoff families
+pass everywhere; movers degrade only at 16p/32p (NextShard 32p
+324.7/336.7 = 81.2/84.2%, RandomShard 32p 315.3/330.6 = 78.8/82.7%).
+
+Findings, measured:
+
+1. **The 2-core mover variance collapses on ≥4 threads.** The 8-shard
+   RandomShard cell spread 700.7–776.0 across ×5 standalone runs on
+   2 cores (§B acceptance); on 4t/6t every mover cell sits 790–799
+   with no special handling — the retry storms stabilize when the
+   scheduler has spare threads.
+2. **SpinThenYield drops are non-monotonic in GOMAXPROCS**: ~3% (2
+core), ~10% (4t), ~23% (6t) for the same 8 spinners. More schedulable
+   threads deepen the spinner/consumer interference rather than
+   relieving it. Observed, mechanism untested — a hypothesis for a
+   future campaign, not a claim.
+3. **The C.1 verdict held out-of-sample.** Across 144 suite cells:
+   zero `shard-harvest-cap` firings (the auto-size floor removes the
+   pathology from every suite cell) and zero false positives — the
+   2× reject ceiling excluded every mover and spinner cell on both
+   new classes, as calibrated on 2-core data. 36 `consumer-drain-bound`
+   (all cadence cells, all strategies), 13 `spinner-starved`, and the
+   first real `shard-imbalance` firing (6t 32p RandomShard, 82.7%,
+   max-shard casFail > 5× median — the low-confidence hypothesis rule
+   surfacing per-shard spread for human adjudication, observed once).
+4. **The consumer-drain ∧ spinner overlap recurs on both new machine
+   classes** (16p SpinThenYield cadence cells on 4t and 6t) — the
+   trigger C.2's decline was gated on. C.2 is implemented: the compound
+   verdict `consumer-drain-bound+spinner-starved` names both instead
+   of silently preferring the first.
+
+Harness note: the stored per-cell logs carry 9 `[stats]` intervals
+while the suite's live parse includes the final partial interval, so
+the suite-recorded rates (in the `-run.txt` files) differ slightly
+from a re-parse of the stored logs near classification boundaries —
+classification re-runs must use the suite-recorded rates.
+
+Artifacts: `~/d1` on hp5 (`d1.log` load record, gate cells, six suite
+runs with reports and auto-profiles).
+
 ## Future Work
 
 Everything the original instrumentation design called for is implemented
@@ -292,9 +370,11 @@ What the instrumentation *found* is the forward roadmap:
    auto-sizing for `RingShards` on narrow machines, or a shard-moving
    fallback inside the stay-on-shard strategies when full-reject storms
    are detected.
-3. **Classifier refinement at extreme oversubscription.** The §7.2
-   rule-order note (consumer-drain-bound masking spinner-starved at 16×
-   oversubscription, both evidence-backed) could become an explicit
-   compound verdict once more machines contribute runs.
-4. **More machine classes.** The matrices now cover 24-core and 2-core;
-   the wide middle (4–16 cores) is where most deployments live.
+3. **Classifier refinement at extreme oversubscription.** *(Resolved,
+   D.1/C.2, 2026-12-26: the overlap recurred on the 4-thread and
+   6-thread classes and now carries the compound verdict
+   `consumer-drain-bound+spinner-starved`.)*
+4. **More machine classes.** *(Partially resolved, D.1: the matrices
+   now cover 2-core, 4-thread SMT, 6-thread SMT, and 24-core; the
+   remaining gap — a clean 8–16-thread idle window on the 24-core
+   machine — is pending its VM workload releasing.)*

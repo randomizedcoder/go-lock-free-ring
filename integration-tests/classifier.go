@@ -18,12 +18,13 @@ import (
 // Classification names. Constants so callers (tests, reports) agree on
 // spelling; the report renders these verbatim.
 const (
-	ClassConsumerDrainBound = "consumer-drain-bound"
-	ClassSpinnerStarved     = "spinner-starved"
-	ClassShardHarvestCap    = "shard-harvest-cap"
-	ClassWriterContention   = "writer-contention"
-	ClassShardImbalance     = "shard-imbalance"
-	ClassUndetermined       = "undetermined"
+	ClassConsumerDrainBound   = "consumer-drain-bound"
+	ClassSpinnerStarved       = "spinner-starved"
+	ClassDrainSpinnerCompound = "consumer-drain-bound+spinner-starved"
+	ClassShardHarvestCap      = "shard-harvest-cap"
+	ClassWriterContention     = "writer-contention"
+	ClassShardImbalance       = "shard-imbalance"
+	ClassUndetermined         = "undetermined"
 )
 
 // StrategySpinThenYield is the strategy the spinner rule keys on (goconst:
@@ -110,6 +111,15 @@ func Classify(tc TestCase, m *ParsedMetrics) Classification {
 	}
 
 	if c, ok := classifyConsumerDrainBound(tc, m); ok {
+		// The compound (§7.2 rule-order note): at extreme oversubscription
+		// the spinner condition holds simultaneously — measured on hp5 at
+		// every machine class (2-core, 4-thread, 6-thread; D.1). Name
+		// both instead of silently preferring the first.
+		if s, ok2 := classifySpinnerStarved(tc, m); ok2 {
+			c.Name = ClassDrainSpinnerCompound
+			c.Evidence = append(c.Evidence, s.Evidence...)
+			c.Evidence = append(c.Evidence, "compound: both conditions hold — the consumer cadence explains the rate and the spinners compound it (drops are spinner-driven)")
+		}
 		return c
 	}
 	if c, ok := classifySpinnerStarved(tc, m); ok {

@@ -1,0 +1,41 @@
+=== Test: S004 ===
+Config: 8p×100Mb/1450b/5ms/SleepBackoff
+Command: /home/das/go-lock-free-ring/bin/ring [-producers=8 -rate=100.00 -packetSize=1450 -frequency=5 -duration=10s -btreeSize=2000 -debugLevel=3 -statsInterval=1 -ringShards=64 -strategy=SleepBackoff -profile=heap -profilepath=/home/das/mq5/d55-shard-out/profiles]
+Start: 2026-12-26T11:48:24-08:00
+End: 2026-12-26T11:48:34-08:00
+Duration: 10.016258935s
+Exit Code: 0
+
+=== STDOUT ===
+
+=== STDERR ===
+2026/12/26 11:48:24 GOMAXPROCS: 2 (default)
+2026/12/26 11:48:24 Using retry strategy: SleepBackoff
+2026/12/26 11:48:24 Ring size auto-calculated: 1024 (8 producers × 100.0 Mb/s, 5ms interval, 2.0x multiplier)
+2026/12/26 11:48:24 profile: memory profiling enabled (rate 0), /home/das/mq5/d55-shard-out/profiles/mem.pprof
+2026/12/26 11:48:24 Starting: 8 producers @ 100.0 Mb/s, ring=1024/64 shards, strategy=SleepBackoff, btree max=2000, consumer every 5ms
+2026/12/26 11:48:25 [stats] inserted=12647 trimmed=10647 rate=146.66 Mb/s btree=2000 ring=32/1024 produced=12679 dropped=0 casFail=0 fullReject=7627 idleWakes=5
+2026/12/26 11:48:26 [stats] inserted=12578 trimmed=12578 rate=145.93 Mb/s btree=2000 ring=79/1024 produced=25304 dropped=0 casFail=0 fullReject=15277 idleWakes=9
+2026/12/26 11:48:27 [stats] inserted=12663 trimmed=12663 rate=146.83 Mb/s btree=2000 ring=16/1024 produced=37904 dropped=0 casFail=0 fullReject=22926 idleWakes=13
+2026/12/26 11:48:28 [stats] inserted=12517 trimmed=12517 rate=145.22 Mb/s btree=2000 ring=128/1024 produced=50533 dropped=0 casFail=0 fullReject=30579 idleWakes=16
+2026/12/26 11:48:29 [stats] inserted=12678 trimmed=12678 rate=147.11 Mb/s btree=2000 ring=30/1024 produced=63113 dropped=0 casFail=0 fullReject=38227 idleWakes=20
+2026/12/26 11:48:30 [stats] inserted=12468 trimmed=12468 rate=144.56 Mb/s btree=2000 ring=127/1024 produced=75678 dropped=0 casFail=0 fullReject=45878 idleWakes=22
+2026/12/26 11:48:31 [stats] inserted=12729 trimmed=12729 rate=147.68 Mb/s btree=2000 ring=16/1024 produced=88296 dropped=0 casFail=0 fullReject=53539 idleWakes=27
+2026/12/26 11:48:32 [stats] inserted=12373 trimmed=12373 rate=143.55 Mb/s btree=2000 ring=103/1024 produced=100756 dropped=0 casFail=0 fullReject=61187 idleWakes=28
+2026/12/26 11:48:33 [stats] inserted=12759 trimmed=12759 rate=147.96 Mb/s btree=2000 ring=32/1024 produced=113444 dropped=0 casFail=0 fullReject=68851 idleWakes=31
+2026/12/26 11:48:34 Duration 10s reached, shutting down...
+2026/12/26 11:48:34 Shutdown signal received, waiting for goroutines...
+2026/12/26 11:48:34 Clean shutdown completed in 10.345963ms
+2026/12/26 11:48:34 === Final Statistics ===
+2026/12/26 11:48:34 Produced: 126038
+2026/12/26 11:48:34 Dropped:  0 (0.00%)
+2026/12/26 11:48:34 Consumed: 126030
+2026/12/26 11:48:34 Trimmed:  123934
+2026/12/26 11:48:34 BTree final size: 2096
+2026/12/26 11:48:34 === Diagnostic Statistics ===
+2026/12/26 11:48:34 Metrics: writes=126038 casFail=0 slotContended=0 staleSnap=0 fullRejected=76507 reads=126030
+2026/12/26 11:48:34 Drain: wakes=1999 idle=34 itemsP50=64 itemsP99=115 maxItems=128
+2026/12/26 11:48:34 Latency ns: p50=3124738 p99=7463167 p999=7463167 max=7463167 n=125934
+2026/12/26 11:48:34 Consumer: insertNs=34175492 trimNs=17709286 heapBytes=4865800 gcCount=1 gcPauseNs=72577
+2026/12/26 11:48:34 Shards: casFail=0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 slotContended=0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+2026/12/26 11:48:34 profile: memory profiling disabled, /home/das/mq5/d55-shard-out/profiles/mem.pprof

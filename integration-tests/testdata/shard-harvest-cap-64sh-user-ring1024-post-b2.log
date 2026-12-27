@@ -1,0 +1,28 @@
+2026/12/26 20:39:55 GOMAXPROCS: 2 (default)
+2026/12/26 20:39:55 Using retry strategy: SleepBackoff
+2026/12/26 20:39:55 Ring size: 1024 (user-specified)
+2026/12/26 20:39:55 Starting: 8 producers @ 100.0 Mb/s, ring=1024/64 shards, strategy=SleepBackoff, btree max=2000, consumer every 5ms
+2026/12/26 20:39:56 [stats] inserted=12482 trimmed=10482 rate=144.70 Mb/s btree=2000 ring=0/1024 produced=12482 dropped=0 casFail=0 fullReject=7600 idleWakes=0
+2026/12/26 20:39:57 [stats] inserted=12583 trimmed=12583 rate=145.94 Mb/s btree=2000 ring=0/1024 produced=25065 dropped=0 casFail=0 fullReject=15202 idleWakes=0
+2026/12/26 20:39:58 [stats] inserted=12488 trimmed=12488 rate=144.93 Mb/s btree=2000 ring=0/1024 produced=37553 dropped=0 casFail=0 fullReject=22799 idleWakes=0
+2026/12/26 20:39:59 [stats] inserted=12408 trimmed=12408 rate=143.94 Mb/s btree=2000 ring=32/1024 produced=49993 dropped=0 casFail=0 fullReject=30408 idleWakes=0
+2026/12/26 20:40:00 [stats] inserted=12586 trimmed=12586 rate=145.95 Mb/s btree=2000 ring=32/1024 produced=62579 dropped=0 casFail=0 fullReject=37988 idleWakes=0
+2026/12/26 20:40:01 [stats] inserted=12591 trimmed=12591 rate=146.11 Mb/s btree=2000 ring=0/1024 produced=75138 dropped=0 casFail=0 fullReject=45583 idleWakes=0
+2026/12/26 20:40:02 [stats] inserted=12488 trimmed=12488 rate=144.80 Mb/s btree=2000 ring=0/1024 produced=87626 dropped=0 casFail=0 fullReject=53189 idleWakes=0
+2026/12/26 20:40:03 [stats] inserted=12536 trimmed=12536 rate=145.47 Mb/s btree=2000 ring=32/1024 produced=100194 dropped=0 casFail=0 fullReject=60790 idleWakes=0
+2026/12/26 20:40:04 [stats] inserted=12508 trimmed=12508 rate=145.12 Mb/s btree=2000 ring=0/1024 produced=112670 dropped=0 casFail=0 fullReject=68376 idleWakes=0
+2026/12/26 20:40:05 Duration 10s reached, shutting down...
+2026/12/26 20:40:05 Shutdown signal received, waiting for goroutines...
+2026/12/26 20:40:05 Clean shutdown completed in 9.374689ms
+2026/12/26 20:40:05 === Final Statistics ===
+2026/12/26 20:40:05 Produced: 125186
+2026/12/26 20:40:05 Dropped:  0 (0.00%)
+2026/12/26 20:40:05 Consumed: 125178
+2026/12/26 20:40:05 Trimmed:  123162
+2026/12/26 20:40:05 BTree final size: 2016
+2026/12/26 20:40:05 === Diagnostic Statistics ===
+2026/12/26 20:40:05 Metrics: writes=125186 casFail=0 slotContended=0 staleSnap=0 fullRejected=75982 reads=125178
+2026/12/26 20:40:05 Drain: wakes=1999 idle=0 itemsP50=64 itemsP99=112 maxItems=128
+2026/12/26 20:40:05 Latency ns: p50=3223065 p99=7482345 p999=7482345 max=7482345 n=125162
+2026/12/26 20:40:05 Consumer: insertNs=33801949 trimNs=17461796 heapBytes=3758288 gcCount=1 gcPauseNs=18826
+2026/12/26 20:40:05 Shards: casFail=0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 slotContended=0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0

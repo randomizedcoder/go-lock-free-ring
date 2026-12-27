@@ -302,6 +302,7 @@ Rules, ordered, each requiring the evidence named in parentheses:
 |---|---|
 | `consumer-drain-bound` | achieved ≈ itemsPerWake·wakeRate·bytes (±5%) **and** idleWakes ≈ 0 **and** ringLen high in tail stats (the verified §1 signature) |
 | `spinner-starved` | strategy == SpinThenYield **and** producers > GOMAXPROCS (the verified 32p signature; 16 producers held rate and 32 collapsed on 24 procs — 1.33× oversubscription — so the condition is strict oversubscription, corrected from an earlier ≥ 2× draft that the verified cells contradict) |
+| `shard-harvest-cap` | achieved < 95% of itemsP99·wakeRate·bytes **and** fullRejected/writes ∈ [0.05, 2) **and** casFail/writes ≤ 0.5 **and** ringLen < 50% in tail stats (the verified shard-scaling signature: stay-on-shard producers concentrate into the shards they own; sustained ≈ liveShards × shardDepth / backoffDuration — PLAN-SHARD-SCALING.md) |
 | `writer-contention` | casFail/writes > 0.5 **and** fullRejected/writes < 0.05 **and** ringLen ≈ 0 — capacity exists but shards are losing races (a *hypothesis* this instrumentation exists to confirm or kill, unlike the two above) |
 | `shard-imbalance` | max-shard casFail / median-shard casFail > 5 (per-shard spread is why ShardMetrics exists) |
 | `undetermined` | anything else — reported as such rather than guessed |
@@ -317,6 +318,24 @@ the same configuration classified spinner-starved in one run (tail ringLen
 below the rule's fraction) and consumer-drain-bound (confidence 1.00) in
 three consecutive re-runs. Both verdicts are real data; the spinner rule
 still fires alone on logs where consumer evidence cannot close.
+
+`shard-harvest-cap` (2026-12-26) sits between the spinner and
+writer-contention rules. The spinner rule outranks it because
+SpinThenYield's reject counts are spin-polluted — measured 3–137 rejects
+per write across the collapsed STY cells versus 0.13–0.61 for
+blocked-and-sleeping producers — so the rule's < 2× ceiling already
+excludes them and the ordering is belt-and-braces (pinned by a test that
+feeds an in-band reject ratio to an oversubscribed STY case). It outranks
+writer-contention because the two are channel-exclusive by construction —
+fullRejected ≥ 5% vs < 5%, casFail ≤ 50% vs > 50% — so cells where both
+channels are loud classify undetermined rather than guessing one. Two
+conditions from the rule's first draft were dropped on measured evidence:
+a low idle-wake fraction (the 1 ms-wake positives idle at 44–82% — the
+fraction tracks wake/backoff cadence, not the pathology) and
+itemsP99 < 0.5 × maxItems (positives sit at 0.87–0.99; the drain-capacity
+contrast class — achieved < 95% of itemsP99·wakeRate·bytes, the complement
+of consumer-drain-bound's ±5% band — carries the same meaning and
+separates cleanly).
 
 `Classification` is `{Name string, Confidence float64, Evidence []string}`;
 confidence is a fixed tag per rule (verified rules: high; hypotheses: low)

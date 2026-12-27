@@ -62,6 +62,17 @@ var classifyCases = []classifyCase{
 		evidence:   "drain capacity",
 	},
 	{
+		name: "compound fires when the spinner condition holds too",
+		tc:   TestCase{Strategy: StrategySpinThenYield, Producers: 16, Rate: 200, PacketSize: 1450, Duration: runDur, GOMAXPROCS: 4},
+		// The same drain-bound shape with 16 spinners on 4 procs: both
+		// conditions hold (§7.2 rule-order note; D.1 measured the overlap
+		// on every hp5 machine class) — the verdict names both.
+		m:          drainCase(2320),
+		want:       ClassDrainSpinnerCompound,
+		confidence: ConfidenceHigh,
+		evidence:   "compound",
+	},
+	{
 		name: "consumer-drain-bound requires degraded case",
 		tc:   TestCase{Strategy: testStrategyNextShard, Producers: 4, Rate: 10, PacketSize: 1450, Duration: runDur},
 		// expected 40, achieved 40 = 100% ≥ 90% → not degraded.
@@ -488,4 +499,39 @@ func TestClassifyShardHarvestCapFixtures(t *testing.T) {
 			t.Errorf("evidence missing not-degraded reason: %v", got.Evidence)
 		}
 	})
+}
+
+// TestClassifyCompoundFixture pins the C.2 compound verdict on the D.1
+// measured cell: 16 SpinThenYield producers on a 6-thread machine class
+// (hp5 isolcpus CPUs 2-7, GOMAXPROCS=6) at a 10 ms wake cadence — the
+// consumer's drain capacity explains the achieved rate AND the spinners
+// starve it (16 > 6). The overlap was recorded in §7.2's rule-order note
+// and recurred on every machine class D.1 measured (2-core, 4-thread,
+// 6-thread), which is the trigger the C.2 decline was gated on.
+func TestClassifyCompoundFixture(t *testing.T) {
+	m, err := ParseOutput(loadFixture(t, "compound-drain-spinner-16p-10ms-6t.log"))
+	if err != nil {
+		t.Fatalf("ParseOutput: %v", err)
+	}
+	if m.Diagnostics == nil {
+		t.Fatal("D.1 log missing diagnostics")
+	}
+	tc := TestCase{
+		Strategy: StrategySpinThenYield, Producers: 16, Rate: 100,
+		PacketSize: 1450, Duration: 10 * time.Second,
+		GOMAXPROCS: 6,
+	}
+	got := Classify(tc, m)
+	if got.Name != ClassDrainSpinnerCompound {
+		t.Fatalf("Classify = %q, want %q (evidence: %v)", got.Name, ClassDrainSpinnerCompound, got.Evidence)
+	}
+	if got.Confidence != ConfidenceHigh {
+		t.Errorf("confidence = %v, want high", got.Confidence)
+	}
+	if !evidenceContains(got.Evidence, "compound") {
+		t.Errorf("evidence missing the compound line: %v", got.Evidence)
+	}
+	if !evidenceContains(got.Evidence, "drain capacity") {
+		t.Errorf("evidence missing the drain-capacity fit: %v", got.Evidence)
+	}
 }

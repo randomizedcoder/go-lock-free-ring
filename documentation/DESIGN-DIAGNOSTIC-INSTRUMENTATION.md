@@ -301,6 +301,7 @@ Rules, ordered, each requiring the evidence named in parentheses:
 | Classification | Condition (all with rate ≥ 90% below expectations) |
 |---|---|
 | `consumer-drain-bound` | achieved ≈ itemsPerWake·wakeRate·bytes (±5%) **and** idleWakes ≈ 0 **and** ringLen high in tail stats (the verified §1 signature) |
+| `consumer-drain-bound+spinner-starved` | both the consumer-drain-bound and spinner-starved conditions hold (the §7.2 rule-order overlap, measured on hp5 at 2-core, 4-thread, and 6-thread classes — D.1; the compound names both instead of silently preferring the first) |
 | `spinner-starved` | strategy == SpinThenYield **and** producers > GOMAXPROCS (the verified 32p signature; 16 producers held rate and 32 collapsed on 24 procs — 1.33× oversubscription — so the condition is strict oversubscription, corrected from an earlier ≥ 2× draft that the verified cells contradict) |
 | `shard-harvest-cap` | achieved < 95% of itemsP99·wakeRate·bytes **and** fullRejected/writes ∈ [0.05, 2) **and** casFail/writes ≤ 0.5 **and** ringLen < 50% in tail stats (the verified shard-scaling signature: stay-on-shard producers concentrate into the shards they own; sustained ≈ liveShards × shardDepth / backoffDuration — PLAN-SHARD-SCALING.md) |
 | `writer-contention` | casFail/writes > 0.5 **and** fullRejected/writes < 0.05 **and** ringLen ≈ 0 — capacity exists but shards are losing races (a *hypothesis* this instrumentation exists to confirm or kill, unlike the two above) |
@@ -317,7 +318,11 @@ spinner rule, and at 16× oversubscription both are simultaneously true —
 the same configuration classified spinner-starved in one run (tail ringLen
 below the rule's fraction) and consumer-drain-bound (confidence 1.00) in
 three consecutive re-runs. Both verdicts are real data; the spinner rule
-still fires alone on logs where consumer evidence cannot close.
+still fires alone on logs where consumer evidence cannot close. **Update
+(D.1, 2026-12-26): the overlap recurred on every machine class measured
+(4-thread and 6-thread SMT joined the 2-core class), so it is no longer
+resolved by ordering — the compound verdict
+`consumer-drain-bound+spinner-starved` names both when both hold.**
 
 `shard-harvest-cap` (2026-12-26) sits between the spinner and
 writer-contention rules. The spinner rule outranks it because

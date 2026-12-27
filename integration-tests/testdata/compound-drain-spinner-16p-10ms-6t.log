@@ -1,0 +1,39 @@
+=== Test: S018 ===
+Config: 16p×100Mb/1450b/10ms/SpinThenYield
+Command: /home/das/Downloads/go-lock-free-ring/bin/ring [-producers=16 -rate=100.00 -packetSize=1450 -frequency=10 -duration=10s -btreeSize=4000 -debugLevel=3 -statsInterval=1 -ringShards=16 -strategy=SpinThenYield]
+Start: 2026-12-26T22:59:25-08:00
+End: 2026-12-26T22:59:35-08:00
+Duration: 10.014734843s
+Exit Code: 0
+
+=== STDOUT ===
+
+=== STDERR ===
+2026/12/26 22:59:25 GOMAXPROCS: 6 (default)
+2026/12/26 22:59:25 Using retry strategy: SpinThenYield
+2026/12/26 22:59:25 Ring size auto-calculated: 4096 (16 producers × 100.0 Mb/s, 10ms interval, 2.0x multiplier)
+2026/12/26 22:59:25 Starting: 16 producers @ 100.0 Mb/s, ring=4096/16 shards, strategy=SpinThenYield, btree max=4000, consumer every 10ms
+2026/12/26 22:59:26 [stats] inserted=43947 trimmed=39947 rate=501.80 Mb/s btree=4000 ring=3450/4096 produced=47397 dropped=83140 casFail=0 fullReject=870860 idleWakes=0
+2026/12/26 22:59:27 [stats] inserted=51000 trimmed=51000 rate=587.97 Mb/s btree=4000 ring=2930/4096 produced=97877 dropped=169935 casFail=0 fullReject=1834223 idleWakes=0
+2026/12/26 22:59:28 [stats] inserted=50000 trimmed=50000 rate=592.78 Mb/s btree=4000 ring=1509/4096 produced=146456 dropped=255561 casFail=0 fullReject=2755758 idleWakes=0
+2026/12/26 22:59:29 [stats] inserted=44000 trimmed=44000 rate=508.08 Mb/s btree=4000 ring=2666/4096 produced=191612 dropped=350323 casFail=0 fullReject=3763832 idleWakes=0
+2026/12/26 22:59:30 [stats] inserted=56000 trimmed=56000 rate=648.33 Mb/s btree=4000 ring=3096/4096 produced=248043 dropped=433281 casFail=0 fullReject=4670347 idleWakes=0
+2026/12/26 22:59:31 [stats] inserted=47000 trimmed=47000 rate=548.07 Mb/s btree=4000 ring=2356/4096 produced=294303 dropped=514503 casFail=0 fullReject=5536639 idleWakes=0
+2026/12/26 22:59:32 [stats] inserted=50000 trimmed=50000 rate=576.09 Mb/s btree=4000 ring=2840/4096 produced=344787 dropped=609057 casFail=0 fullReject=6544649 idleWakes=0
+2026/12/26 22:59:33 [stats] inserted=58000 trimmed=58000 rate=666.36 Mb/s btree=4000 ring=2230/4096 produced=402177 dropped=691165 casFail=0 fullReject=7437421 idleWakes=0
+2026/12/26 22:59:34 [stats] inserted=51000 trimmed=51000 rate=588.89 Mb/s btree=4000 ring=3096/4096 produced=454043 dropped=781180 casFail=0 fullReject=8414701 idleWakes=0
+2026/12/26 22:59:35 Duration 10s reached, shutting down...
+2026/12/26 22:59:35 Shutdown signal received, waiting for goroutines...
+2026/12/26 22:59:35 Clean shutdown completed in 66.746µs
+2026/12/26 22:59:35 === Final Statistics ===
+2026/12/26 22:59:35 Produced: 500494
+2026/12/26 22:59:35 Dropped:  868818 (63.45%)
+2026/12/26 22:59:35 Consumed: 500489
+2026/12/26 22:59:35 Trimmed:  492947
+2026/12/26 22:59:35 BTree final size: 7542
+2026/12/26 22:59:35 === Diagnostic Statistics ===
+2026/12/26 22:59:35 Metrics: writes=500494 casFail=0 slotContended=0 staleSnap=0 fullRejected=9358653 reads=500489
+2026/12/26 22:59:35 Drain: wakes=498 idle=0 itemsP50=1000 itemsP99=1000 maxItems=1000
+2026/12/26 22:59:35 Latency ns: p50=17957278 p99=365609032 p999=365609032 max=365609032 n=496947
+2026/12/26 22:59:35 Consumer: insertNs=290049749 trimNs=159792158 heapBytes=17387480 gcCount=3 gcPauseNs=14420201
+2026/12/26 22:59:35 Shards: casFail=0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 slotContended=0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0

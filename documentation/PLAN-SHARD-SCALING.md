@@ -173,12 +173,35 @@ load 8–55); it joins D.1's machine-class sweep when free.
 - **C.2 Compound verdict** for the extreme-oversubscription overlap
   recorded in §7.2's rule-order note (spinner-starved ∧ consumer-drain) —
   only if more machines contribute runs that show it recurring.
+  **Implemented (2026-12-26)**: D.1's machine-class sweep (4-thread and
+  6-thread SMT classes) reproduced the overlap on 16p SpinThenYield
+  cadence cells — the trigger the decline was gated on — so the compound
+  verdict `consumer-drain-bound+spinner-starved` now names both
+  conditions when both hold, instead of silently preferring the first.
+  Pinned by a table case and the measured D.1 fixture
+  (`compound-drain-spinner-16p-10ms-6t.log`).
 
 ## Phase D — Machine-class gap (blocked on hardware)
 
 The matrices cover 24-core (l) and 2-core (hp5). The 4–16-core middle —
 where most deployments live — needs a machine or a dedicated idle window;
 re-run all three suites, append dated sections. No code.
+
+**Recorded (2026-12-26, hp5 isolcpus, `~/d1`)**: done for the available
+classes. hp5 is a 4-core/8-thread Ryzen whose CPUs 2–7 are kernel-isolated
+(`nohz_full`, `rcu_nocbs`, performance governor, `max_cstate=1`); two
+SMT configs cover the middle: 4-thread (2 physical cores) and 6-thread
+(3 physical cores). All three suites re-run on both, dated section in
+STRATEGY-TEST-ANALYSIS.md. Findings: the B.2 floor holds on every class
+(99.6–100.1%); consumer cadence ceilings are machine-class invariant
+(±1% across 2-core/4t/6t); the 2-core mover variance collapses on ≥4
+threads; SpinThenYield drops are non-monotonic in GOMAXPROCS (3% → 10%
+→ 23% for 8 spinners at 2c/4t/6t — observed, mechanism untested); C.1
+held out-of-sample (zero harvest-cap suite firings, zero false
+positives, first real shard-imbalance firing); the CDB∧spinner overlap
+recurred, triggering C.2 (implemented). The remaining machine-class item
+is the 24-core (l) re-run, pending l's VM workload releasing (load 8–80
+on 24 cores at every check).
 
 ## Non-goals
 

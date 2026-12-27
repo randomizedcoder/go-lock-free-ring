@@ -87,6 +87,15 @@ var (
 // writeConfig holds the configuration for WriteWithBackoff
 var writeConfig ring.WriteConfig
 
+const (
+	// maxDrainPerWake bounds a consumer wake's harvest; with
+	// drain-until-quota it is the quota the wake re-walks toward.
+	maxDrainPerWake = 1000
+	// drainEmptyStreak bounds the re-walk loop: two consecutive
+	// empty walks return the consumer to ticker cadence.
+	drainEmptyStreak = 2
+)
+
 func main() {
 	os.Exit(run())
 }
@@ -103,7 +112,7 @@ func newRingFromFlags() (*ring.ShardedRing, uint64, error) {
 	actualRingSize := *ringSize
 	if actualRingSize == 0 {
 		actualRingSize = CalculateRingSize(*numProducers, *rateMbps, *packetSize,
-			*frequencyMs, *sizeMultiplier)
+			*frequencyMs, *sizeMultiplier, *ringShards)
 		log.Printf("Ring size auto-calculated: %d (%d producers × %.1f Mb/s, %dms interval, %.1fx multiplier)",
 			actualRingSize, *numProducers, *rateMbps, *frequencyMs, *sizeMultiplier)
 	} else {
@@ -360,6 +369,10 @@ func consumer(ctx context.Context, wg *sync.WaitGroup,
 	var insertedThisPeriod, trimmedThisPeriod uint64
 	lastStatsTime := time.Now()
 
+	// Reused drain buffer: ReadBatchInto overwrites it per walk and the
+	// items are inserted before the next walk overwrites them.
+	batchBuf := make([]any, 0, maxDrainPerWake)
+
 	// trimOldest applies the rolling-window trim; split out so the diag
 	// branch can time it without touching the loop body.
 	trimOldest := func() {
@@ -390,23 +403,47 @@ func consumer(ctx context.Context, wg *sync.WaitGroup,
 			return
 
 		case <-ticker.C:
-			items := r.ReadBatch(1000)
-			var insertStart time.Time
-			if diagEnabled {
-				diag.consumer.wake(len(items))
-				insertStart = time.Now()
-			}
-			for _, item := range items {
-				pkt := item.(*Packet)
-				if diagEnabled {
-					diag.consumer.latency.record(time.Now().UnixNano() - pkt.EnqueuedAt)
+			// Drain-until-quota: a single walk harvests at most
+			// liveShards × perShardDepth items, so when stay-on-shard
+			// producers concentrate into few shards, one walk leaves home
+			// shards full and the producers enter the write-backoff cycle
+			// (sustained ≈ liveCapacity/BackoffDuration — the 64-shard
+			// collapse, PLAN-SHARD-SCALING.md). Re-walk until the wake
+			// reaches maxDrainPerWake or the ring yields nothing twice in
+			// a row; the empty-streak bound keeps idle cells at ticker
+			// cadence and the quota bounds the loop's total work at one
+			// full batch per wake.
+			total := 0
+			emptyStreak := 0
+			var insertNs time.Duration
+			for total < maxDrainPerWake && emptyStreak < drainEmptyStreak {
+				batch := r.ReadBatchInto(batchBuf, maxDrainPerWake-total)
+				if len(batch) == 0 {
+					emptyStreak++
+					continue
 				}
-				tree.ReplaceOrInsert(pkt)
-				insertedThisPeriod++
-				consumedCount.Add(1)
+				emptyStreak = 0
+				total += len(batch)
+				var insStart time.Time
+				if diagEnabled {
+					insStart = time.Now()
+				}
+				for _, item := range batch {
+					pkt := item.(*Packet)
+					if diagEnabled {
+						diag.consumer.latency.record(time.Now().UnixNano() - pkt.EnqueuedAt)
+					}
+					tree.ReplaceOrInsert(pkt)
+					insertedThisPeriod++
+					consumedCount.Add(1)
+				}
+				if diagEnabled {
+					insertNs += time.Since(insStart)
+				}
 			}
 			if diagEnabled {
-				diag.consumer.insertNs += time.Since(insertStart)
+				diag.consumer.wake(total)
+				diag.consumer.insertNs += insertNs
 				trimStart := time.Now()
 				trimOldest()
 				diag.consumer.trimNs += time.Since(trimStart)
@@ -469,7 +506,7 @@ func drainRing(r *ring.ShardedRing, tree *btree.BTree) int {
 // CalculateRingSize computes optimal ring size based on traffic parameters.
 // Returns the calculated size rounded up to the next power of 2, minimum 64.
 func CalculateRingSize(producers int, rateMbps float64, packetSize int,
-	frequencyMs int, sizeMultiplier float64) int {
+	frequencyMs int, sizeMultiplier float64, ringShards int) int {
 	if producers <= 0 || rateMbps <= 0 || packetSize <= 0 || frequencyMs <= 0 {
 		return 64 // minimum
 	}
@@ -492,8 +529,25 @@ func CalculateRingSize(producers int, rateMbps float64, packetSize int,
 		targetSize = 64
 	}
 
-	// Round up to next power of 2
-	return nextPowerOf2(int(math.Ceil(targetSize)))
+	total := nextPowerOf2(int(math.Ceil(targetSize)))
+
+	// Per-shard depth floor: a stay-on-shard producer writes to one home
+	// shard, so that shard alone must absorb the producer's arrivals
+	// between wakes (with the safety multiplier). Sizing only the total
+	// divides it across shards and collapses depth — the 64-shard
+	// collapse ran 1024 slots over 64 shards: 16-deep home shards,
+	// sustained ≈ liveCapacity/BackoffDuration (PLAN-SHARD-SCALING.md).
+	// Where shards ≤ producers the floor never binds and behavior is
+	// unchanged.
+	if ringShards > 0 {
+		perShard := packetsPerSecPerProducer * consumerIntervalSec * sizeMultiplier
+		depthFloor := nextPowerOf2(int(math.Ceil(perShard)))
+		if floor := depthFloor * ringShards; floor > total {
+			total = floor
+		}
+	}
+
+	return total
 }
 
 // nextPowerOf2 returns the smallest power of 2 >= n.

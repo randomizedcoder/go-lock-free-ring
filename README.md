@@ -429,6 +429,23 @@ The `Writer` type resolves the strategy function at creation time, avoiding a sw
 | `totalCapacity` | Expected burst size × 2, rounded up to a power of 2 | Headroom for bursty traffic (power-of-2 is required by the constructor, and lets the hot paths index with `& sizeMask` instead of `%` — P3.1) |
 | `shardCapacity` | At least 64 items | Amortize cache line overhead |
 
+**Shard count vs. depth (stay-on-shard strategies).** A
+stay-on-shard producer (`SleepBackoff`, `AdaptiveBackoff`,
+`SpinThenYield`) writes to one fixed home shard, so that shard alone must
+absorb the producer's arrivals between consumer wakes. Sizing the *total*
+capacity and dividing it across shards collapses per-shard depth, and a
+full home shard sends the producer into its retry/backoff cycle — measured
+sustained throughput falls to `liveShards × shardCapacity / backoffDuration`
+(the 2-core 64-shard collapse: 18% of expected; see
+[STRATEGY-TEST-ANALYSIS.md](documentation/STRATEGY-TEST-ANALYSIS.md)). Two
+levers avoid it: keep `numShards` near the producer count (or ≤ ~2 ×
+GOMAXPROCS on narrow machines), or use a shard-moving strategy
+(`NextShard`, `RandomShard`, `Hybrid`), which tries other shards before
+sleeping. The two terms of the collapse — live capacity and the backoff
+duration — are both user levers: shrink the retry backoff (the `-backoff`
+flag in `cmd/ring`) and the cycle shortens proportionally. `cmd/ring`'s
+ring auto-size applies a per-shard depth floor for this reason.
+
 ### Error Handling
 
 The ring library handles edge cases:

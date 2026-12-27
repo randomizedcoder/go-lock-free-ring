@@ -14,7 +14,11 @@ var calculateRingSizeTests = []struct {
 	packetSize     int
 	frequencyMs    int
 	sizeMultiplier float64
-	want           int
+	// shards is the ring shard count for the per-shard depth floor;
+	// 0 disables the floor (the pre-fix behavior, kept so the legacy
+	// expectations stay pinned).
+	shards int
+	want   int
 }{
 	// Minimum size enforcement
 	{
@@ -123,13 +127,61 @@ var calculateRingSizeTests = []struct {
 		sizeMultiplier: 2.0,
 		want:           8192,
 	},
+	// Per-shard depth floor (PLAN-SHARD-SCALING.md B.2): sizing only
+	// the total divided 1024 slots across 64 shards into 16-deep home
+	// shards, collapsing stay-on-shard throughput to
+	// liveCapacity/BackoffDuration. These cells pin the floor.
+	{
+		name:           "8p 100Mbps 5ms, 64 shards (collapse cell)",
+		producers:      8,
+		rateMbps:       100.0,
+		packetSize:     1450,
+		frequencyMs:    5,
+		sizeMultiplier: 2.0,
+		shards:         64,
+		// old total 1024; per-shard 86.2 -> depth 128; 128*64
+		want: 8192,
+	},
+	{
+		name:           "8p 100Mbps 1ms, 64 shards (interval coupling)",
+		producers:      8,
+		rateMbps:       100.0,
+		packetSize:     1450,
+		frequencyMs:    1,
+		sizeMultiplier: 2.0,
+		shards:         64,
+		// old total 256 (4-deep shards!); per-shard 17.2 -> depth 32
+		want: 2048,
+	},
+	{
+		name:           "8p 50Mbps 10ms, 4 shards (floor never binds)",
+		producers:      8,
+		rateMbps:       50.0,
+		packetSize:     1450,
+		frequencyMs:    10,
+		sizeMultiplier: 2.0,
+		shards:         4,
+		// old total 1024; floor 128*4 = 512 <= 1024
+		want: 1024,
+	},
+	{
+		name:           "16p 100Mbps 5ms, 16 shards (floor equals total)",
+		producers:      16,
+		rateMbps:       100.0,
+		packetSize:     1450,
+		frequencyMs:    5,
+		sizeMultiplier: 2.0,
+		shards:         16,
+		// old total 1379 -> 2048; floor 128*16 = 2048
+		want: 2048,
+	},
 }
 
 func TestCalculateRingSize(t *testing.T) {
 	for _, tt := range calculateRingSizeTests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := CalculateRingSize(tt.producers, tt.rateMbps, tt.packetSize,
-				tt.frequencyMs, tt.sizeMultiplier)
+				tt.frequencyMs, tt.sizeMultiplier, tt.shards)
 			if got != tt.want {
 				// Calculate intermediate values for debugging
 				packetsPerSecPerProducer := (tt.rateMbps * 1_000_000) / (8.0 * float64(tt.packetSize))
@@ -145,37 +197,37 @@ func TestCalculateRingSize(t *testing.T) {
 
 func TestCalculateRingSizeEdgeCases(t *testing.T) {
 	// Zero producers should return minimum
-	size := CalculateRingSize(0, 10.0, 1450, 10, 2.0)
+	size := CalculateRingSize(0, 10.0, 1450, 10, 2.0, 64)
 	if size != 64 {
 		t.Errorf("zero producers: got %d, want 64", size)
 	}
 
 	// Zero rate should return minimum
-	size = CalculateRingSize(4, 0, 1450, 10, 2.0)
+	size = CalculateRingSize(4, 0, 1450, 10, 2.0, 64)
 	if size != 64 {
 		t.Errorf("zero rate: got %d, want 64", size)
 	}
 
 	// Zero packet size should return minimum
-	size = CalculateRingSize(4, 10.0, 0, 10, 2.0)
+	size = CalculateRingSize(4, 10.0, 0, 10, 2.0, 64)
 	if size != 64 {
 		t.Errorf("zero packet size: got %d, want 64", size)
 	}
 
 	// Zero frequency should return minimum
-	size = CalculateRingSize(4, 10.0, 1450, 0, 2.0)
+	size = CalculateRingSize(4, 10.0, 1450, 0, 2.0, 64)
 	if size != 64 {
 		t.Errorf("zero frequency: got %d, want 64", size)
 	}
 
 	// Negative values should return minimum
-	size = CalculateRingSize(-1, 10.0, 1450, 10, 2.0)
+	size = CalculateRingSize(-1, 10.0, 1450, 10, 2.0, 64)
 	if size != 64 {
 		t.Errorf("negative producers: got %d, want 64", size)
 	}
 
 	// Very high rate should produce large size
-	size = CalculateRingSize(32, 1000.0, 1450, 10, 2.0)
+	size = CalculateRingSize(32, 1000.0, 1450, 10, 2.0, 8)
 	if size < 32768 {
 		t.Errorf("very high rate: got %d, want >= 32768", size)
 	}
@@ -353,7 +405,7 @@ func TestValidateFlags(t *testing.T) {
 // Benchmark the ring size calculation
 func BenchmarkCalculateRingSize(b *testing.B) {
 	for i := 0; i < b.N; i++ {
-		CalculateRingSize(4, 10.0, 1450, 10, 2.0)
+		CalculateRingSize(4, 10.0, 1450, 10, 2.0, 4)
 	}
 }
 

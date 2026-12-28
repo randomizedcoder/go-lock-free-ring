@@ -432,6 +432,12 @@ gates, three suite runs with reports and auto-profiles).
 
 ## Future Work
 
+The next cycle is planned in
+[PLAN-PERFORMANCE-NEXT.md](PLAN-PERFORMANCE-NEXT.md) — parallel
+consumers past the single-consumer cadence ceiling, the unmeasured
+high-offer gap on small classes, GOMAXPROCS-aware strategy auto-select,
+the v2 typed-drain measurement, and a conditional bitmap experiment.
+
 Everything the original instrumentation design called for is implemented
 and measured: per-write latency percentiles, CAS-failure and backoff
 counters per shard, consumer drain histograms, automatic pprof capture of

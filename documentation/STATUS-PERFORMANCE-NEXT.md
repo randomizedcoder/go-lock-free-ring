@@ -4,9 +4,11 @@ Tracking document for [PLAN-PERFORMANCE-NEXT.md](PLAN-PERFORMANCE-NEXT.md);
 updated in the same PR as the work it records. Evidence links point at
 artifact archives or in-repo tests/docs.
 
-Overall: **0 of 10 tasks done** · plan accepted 2026-12-27 · execution
+Overall: **1 of 10 tasks done** · plan accepted 2026-12-27 · execution
 order: B, D (measurement) → C (harness) → A (library cycle) → E
-(conditional)
+(conditional) · B.1's decision rule fired: no small-class deficit, A
+re-ranked behind C · machine classes now include Apple M5 Pro (5P+10E,
+darwin/arm64)
 
 Legend: ⬜ Not started · 🔄 In progress (note the branch) · ✅ Done (PR +
 evidence required — no ✅ without evidence) · 🚫 declined (rule cited)
@@ -14,7 +16,7 @@ evidence required — no ✅ without evidence) · 🚫 declined (rule cited)
 | Phase | Tasks | Done | Status |
 |-------|------|------|--------|
 | A — Parallel consumers | 5 | 0 | ⬜ un-freezes DESIGN §8 (new cycle) |
-| B — High-offer gap | 1 | 0 | ⬜ measurement only |
+| B — High-offer gap | 1 | 1 | ✅ rule fired — A re-ranked behind C |
 | C — Strategy auto-select | 2 | 0 | ⬜ harness only |
 | D — v2 typed drain | 1 | 0 | ⬜ make-or-break measurement |
 | E — Shard-activity bitmap | 1 | 0 | ⬜ conditional on A–D |
@@ -46,7 +48,7 @@ evidence required — no ✅ without evidence) · 🚫 declined (rule cited)
 | A.3 | Scaling gate: 16p×200 on 24t, readers=2 ≥ 3040 Mb/s (~0 drops); then 32p×200 readers {2,4} saturation map | ⬜ | — | — |
 | A.4 | No-regression: readers=1, all three suites, 2-core + one wide class, ±1% of recorded matrices | ⬜ | — | — |
 | A.5 | Productionize: v2 mirror, README/DESIGN record, CHANGELOG at release | ⬜ | — | — |
-| B.1 | 16p×200 × cadences {5,10,20,50}ms × {SB,AB,NS} on 2c/4t/6t/8t/24t; dated ceiling-fraction table | ⬜ | — | — |
+| B.1 | 16p×200 × cadences {5,10,20,50}ms × {SB,AB,NS} on 2c/4t/6t/8t/24t; dated ceiling-fraction table | ✅ | 2026-12-28 | Six classes (2c/4t/6t/8t loads 0.00–0.69 idle-gated; l2 3.17–4.82 environment recorded; **Apple M5 Pro 5P+10E darwin/arm64 added as a sixth class**, shared-desktop load 0.89–2.15). Every cell ≥ 97.7% of the model ceiling — 2-core completes 1000-item batches at 5 ms (99.3%), Apple 100.0% at 5 ms, l2 5 ms cells match the 2026-12-25 baseline. **Decision rule fired: no small-class deficit; A is exceed-2320 only, re-ranked behind C.** Bonus records: B.2 floor holds on ARM (gate 800.0, ring 8192; user-sized 1024 → 146.5, `shard-harvest-cap` fires — sixth class, second architecture, zero false positives); labeled C.2 preview: STY collapses at 1.07× oversubscription on heterogeneous cores (47.3% at 5 ms, rejects/writes 14.5–55.3) — C.2 now pins the boundary on 24t and Apple. Dated section + artifacts: STRATEGY-TEST-ANALYSIS.md (B.1, 2026-12-28), `~/b1-apple` on dave-m5, `~/b1` on hp5/l2 |
 | C.1 | cmd/ring `strategy=Auto` (producers ≤ 0.75×GOMAXPROCS → STY else AB); log the choice | ⬜ | — | — |
 | C.2 | Pin the STY boundary on 24t (18/20/24/28p, success-zone rates); refine or falsify the ratio | ⬜ | — | — |
 | D.1 | Paired v1/v2 benches: micro (drain ns/op, allocs/op) + macro (5 ms cadence cell, 2c + 8t) | ⬜ | — | — |

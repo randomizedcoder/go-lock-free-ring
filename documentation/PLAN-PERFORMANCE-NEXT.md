@@ -180,6 +180,24 @@ per-item allocation; `ReadBatchInto` takes a preallocated buffer).
 macro delta is < 0.5% on both classes, record "typed drain does not move
 the ceiling" (the residual is walk/CAS cost), no guidance change, close.
 
+**Recorded (2026-12-28, `~/d1bench` on hp5, tree 3af1a11 + the bench
+files):** done, and the decline rule fires. Micro (1000-item
+produce+drain cycle, medians of 5): typed `Ring[*packet]` is
+4.9–5.2% cheaper per item than v1 (36.58/36.62 ns vs 38.58/38.55 on
+2c/8t — ~2 ns/item), while `Ring[any]` is exact v1 parity (±0.06%) —
+the generic core costs nothing with `any`, the typing win is real and
+consistent across classes. Macro (the 16p×100 Mb/s, 5 ms cadence cell,
+1600 offered, medians of 3): 2c 1594/1594/1595 Mb/s and 8t
+1598/1598/1598 (v1/any/typed), 0 drops — deltas +0.06% and 0.00%.
+**Typed drain does not move the ceiling:** the 2 ns/item micro win is
+~2 µs per 5 ms wake = 0.04% of the cadence budget; the residual
+shortfall (1594 vs 1598) is class-scheduling, not drain cost. One
+methodology record: a first draft of the macro bench dropped on first
+rejection — 16 perpetual spinners starved the 2-core consumer (344
+Mb/s, 78% drops); replicating `writeWithSleepBackoff` (the harness's
+pressure valve) restores 1594. The SleepBackoff valve is load-bearing
+on small classes, not a nicety.
+
 ## Phase E — Shard-activity bitmap (conditional, hypothesis-grade)
 
 **Trigger:** only if, after A–D, movers remain > 2% below the backoff

@@ -10,6 +10,23 @@ module).
 The format follows [Keep a Changelog](https://keepachangelog.com); the
 project uses semantic versioning.
 
+## [Unreleased]
+
+### Added
+
+- Paired v1/v2 drain benches (PLAN-PERFORMANCE-NEXT Phase D):
+  `drain_cycle_bench_test.go` (root) and `v2/drain_cycle_bench_test.go`,
+  identical shape and pacing in both modules. Micro:
+  `BenchmarkProduceDrainCycle` — 1000 writes across 16 shards plus one
+  `ReadBatchInto(1000)` per op (v1, `Ring[any]`, `Ring[*packet]`). Macro:
+  `BenchmarkConsumerCell16p5ms` — the consumer suite's 16×100 Mb/s,
+  5 ms cadence cell in a 10 s bench (one iteration per run,
+  `-benchtime=1x`), with the data-generator's absolute-target busy-wait
+  pacer and a `writeWithSleepBackoff` replica so both modules reproduce
+  harness dynamics. Measured outcome (recorded in
+  STATUS-PERFORMANCE-NEXT.md): typed drain is ~5% cheaper per item but
+  does not move the cadence ceiling — the decline rule closed Phase D.
+
 ## [v1.2.0] — 2026-12-26
 
 Root module. The shard-scaling campaign

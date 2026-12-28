@@ -430,6 +430,67 @@ discipline as the other classes.
 Artifacts: `~/d8` on hp5, `~/d24` on l2 (`run.log` load record, matrix,
 gates, three suite runs with reports and auto-profiles).
 
+### B.1 — the high-offer gap: the cadence ceiling holds on every class and both architectures (2026-12-28)
+
+[PLAN-PERFORMANCE-NEXT.md](PLAN-PERFORMANCE-NEXT.md) Phase B: the 2320
+Mb/s model ceiling (wakeRate × maxItems × packetBits, 5 ms × 1000 × 1450 B)
+had only ever been demonstrated on the Threadrippers — the small classes
+never saw more than 1600 offered. Cells: 16p×200 (3200 offered) × cadences
+{5, 10, 20, 50} ms × {SleepBackoff, AdaptiveBackoff, NextShard}, direct
+ring runs, 10 s per cell, loadavg logged per step. Classes: hp5's four
+(2c, 4t, 6t, 8t; loads 0.00–0.69 — idle-gated), l2 24t (load 3.17–4.82,
+the persistent stack only), and a sixth class: **Apple M5 Pro (Mac17,9),
+5 performance + 10 efficiency cores, darwin/arm64, GOMAXPROCS=15 ambient**
+(macOS exposes no affinity control; nix-managed go 1.27.5; shared desktop —
+VS Code active, load 0.89–2.15 during the cells, power mode 0, no thermal
+warnings). Achieved Mb/s (percent of model ceiling):
+
+| Strategy | ms | 2c | 4t | 6t | 8t | 24t | Apple 15t |
+|---|---|---|---|---|---|---|---|
+| SleepBackoff | 5 | 2303.1 (99.3%) | 2313.4 (99.7%) | 2314.7 (99.8%) | 2315.5 (99.8%) | 2318.6 (99.9%) | 2319.9 (100.0%) |
+| SleepBackoff | 10 | 1150.9 (99.2%) | 1153.5 (99.4%) | 1156.0 (99.7%) | 1157.3 (99.8%) | 1159.8 (100.0%) | 1159.8 (100.0%) |
+| SleepBackoff | 20 | 577.4 (99.6%) | 579.9 (100.0%) | 576.0 (99.3%) | 578.6 (99.8%) | 579.9 (100.0%) | 579.9 (100.0%) |
+| SleepBackoff | 50 | 232.0 (100.0%) | 230.7 (99.4%) | 232.0 (100.0%) | 232.0 (100.0%) | 232.0 (100.0%) | 232.0 (100.0%) |
+| AdaptiveBackoff | 5 | 2302.1 (99.2%) | 2314.7 (99.8%) | 2314.6 (99.8%) | 2313.3 (99.7%) | 2319.6 (100.0%) | 2319.9 (100.0%) |
+| NextShard | 5 | 2272.2 (97.9%) | 2267.1 (97.7%) | 2280.8 (98.3%) | 2304.3 (99.3%) | 2319.8 (100.0%) | 2318.4 (99.9%) |
+| NextShard | 10 | 1148.3 (99.0%) | 1153.5 (99.4%) | 1151.8 (99.3%) | 1161.1 (100.1%) | 1159.9 (100.0%) | 1159.9 (100.0%) |
+
+(Remaining cells 99.3–100.1%, same shape.) l2's 5 ms cells match the
+2026-12-25 baseline zone (2256–2324) under the shared-server load — the
+asymmetric test passes again.
+
+**Finding: every cell ≥ 97.7% of the model ceiling.** A 2-core consumer
+completes 1000-item batches at 5 ms under 16 writers (99.3%) — the
+marginal-2-core hypothesis is refuted. The cadence model holds on both
+architectures and on heterogeneous P+E cores (the Apple class hits 100.0%
+at 5 ms). The mover penalty at 5 ms shrinks with thread count (97.9% →
+99.9%), consistent with the walk-cost findings above.
+
+**B.1's pre-recorded decision rule fires:** no small-class deficit exists,
+so Phase A (parallel consumers) is justified purely as the exceed-2320
+capacity feature — it re-ranks behind Phase C. Recorded in
+[PLAN-PERFORMANCE-NEXT.md](PLAN-PERFORMANCE-NEXT.md).
+
+Two additional measured records from the Apple run:
+
+- **Gates (ARM/darwin column):** auto-sized 800.0 (ring 8192 — the B.2
+  floor holds on ARM); user-sized 1024 collapses to 146.5 and classifies
+  `shard-harvest-cap` (confidence 1.0). The C.1 verdict has now fired
+  correctly on six machine classes across two architectures with zero
+  false positives.
+- **C.2 preview (labeled, feeds Phase C):** SpinThenYield at 16 producers
+  on 15 heterogeneous threads — barely 1.07× oversubscribed — collapses
+  to 47.3% at 5 ms with a retry storm (rejects/writes 14.5–55.3 across
+  cadences; the load 0.93–11.44 during these cells is the spinners' own
+  load). On homogeneous 8t the same shape at 2.0× oversubscription
+  reached 65.3%. Heterogeneous silicon collapses earlier and deeper —
+  the boundary is likely architecture-dependent, which C.2's pinning must
+  cover (24t and the Apple class). The 0.75 auto-select rule correctly
+  avoids STY here (16 > 0.75 × 15 = 11).
+
+Artifacts: `~/b1-apple` on dave-m5, `~/b1` on hp5 (per-class dirs) and on
+l2 (`run.log` load records per step).
+
 ## Future Work
 
 The next cycle is planned in

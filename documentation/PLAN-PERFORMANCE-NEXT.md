@@ -42,7 +42,10 @@ classes, 2026-12-25 → 2026-12-27).
   configs, `gosec`); hp5 builds need `GOFLAGS=-buildvcs=false`.
 - Machine classes: 2-core (hp5 CPUs 0–1, ambient in pinned shells),
   4t (taskset 2–5), 6t (2–7), 8t (0–7, mixed isolation), 24t (l2, or l
-  when idle). Suite harness: `go test -run TestStrategyComparison
+  when idle), and — added by B.1, 2026-12-28 — **Apple M5 Pro, 5P+10E,
+  15 threads, darwin/arm64, GOMAXPROCS ambient** (macOS exposes no
+  affinity control; shared-desktop environment recorded per step).
+  Suite harness: `go test -run TestStrategyComparison
   ./integration-tests/ -args -testset=…`; direct cells: `./ring -producers
   … -duration=10s -statsInterval=1 -debugLevel=3` (the D.1 gate pattern).
 
@@ -117,6 +120,20 @@ fraction per cell) appended to STRATEGY-TEST-ANALYSIS.md. **Decision rule
 every cadence, the small-class motivation for A weakens — A is then
 about exceeding 2320 anywhere, and B's table re-ranks A behind C.
 
+**Recorded (2026-12-28, `~/b1*` on hp5/l2/dave-m5):** done across six
+classes (the five above plus the Apple M5 Pro class). Every cell
+97.7–100.1% of the model ceiling — a 2-core consumer completes
+1000-item batches at 5 ms (99.3%); the Apple class hits 100.0% at 5 ms;
+l2's 5 ms cells match the 2026-12-25 baseline under its shared load.
+**The decision rule fires: no small-class deficit exists** — Phase A is
+justified purely as the exceed-2320 capacity feature and stays behind C
+in execution order. Two additional records from the Apple run: the
+B.2 floor holds on ARM (gate 800.0, ring 8192) and the user-sized gate
+classifies `shard-harvest-cap` there (sixth class, second architecture);
+a labeled C.2 preview shows SpinThenYield collapsing at only 1.07×
+oversubscription on heterogeneous P+E cores (47.3% at 5 ms, retry
+storm) — see the dated B.1 section in STRATEGY-TEST-ANALYSIS.md.
+
 ## Phase C — GOMAXPROCS-aware strategy auto-select (harness only)
 
 **Goal:** encode the measured collapse table as one flag. Rule:
@@ -129,7 +146,13 @@ and 16/8 (2.0); the boundary between 0.67 and 1.33 is unmeasured.
   the rule inputs. Library untouched.
 - **C.2:** pin the boundary on 24t: offered ≤ 1600 (success zone, e.g.
   20p×80 Mb/s), producers ∈ {18, 20, 24, 28}; find where STY's drops
-  first exceed 1%. Refine the constant with the measurement.
+  first exceed 1%. Refine the constant with the measurement. **Added by
+  B.1's Apple preview (2026-12-28): also pin on the Apple class** — the
+  preview measured a collapse at 16p on 15 heterogeneous threads (1.07×
+  oversubscription, 47.3% at 5 ms), worse than 2.0× on homogeneous 8t,
+  so the boundary may be architecture-dependent; C.2 covers both a
+  homogeneous wide class and a heterogeneous P+E class before the
+  constant is trusted.
 
 **Acceptance:** Auto across all three suites on all five classes:
 (a) no cell more than 1% below AdaptiveBackoff (floor guarantee), and

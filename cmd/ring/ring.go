@@ -60,7 +60,7 @@ var (
 	diagFlag       = flag.Bool("diag", true, "Enable diagnostic instrumentation (latency/drain histograms, ring metrics; -diag=false for A/B baseline)")
 
 	// Strategy configuration flags
-	strategyFlag      = flag.String("strategy", "SleepBackoff", "Retry strategy: SleepBackoff, NextShard, RandomShard, AdaptiveBackoff, SpinThenYield, Hybrid")
+	strategyFlag      = flag.String("strategy", "SleepBackoff", "Retry strategy: SleepBackoff, NextShard, RandomShard, AdaptiveBackoff, SpinThenYield, Hybrid, Auto (producers ≤ 0.75×GOMAXPROCS → SpinThenYield, else AdaptiveBackoff)")
 	gomaxprocsFlag    = flag.Int("gomaxprocs", 0, "Set GOMAXPROCS (0=use runtime default)")
 	maxBackoffDur     = flag.Duration("maxBackoff", 10*time.Millisecond, "Maximum backoff duration for adaptive strategies")
 	backoffMultiplier = flag.Float64("backoffMult", 2.0, "Backoff multiplier for exponential strategies")
@@ -142,12 +142,9 @@ func run() int {
 		log.Printf("GOMAXPROCS: %d (default)", runtime.GOMAXPROCS(0))
 	}
 
-	// Parse strategy
-	strategy, err := parseStrategy(*strategyFlag)
-	if err != nil {
-		log.Fatalf("Invalid strategy: %v", err)
-	}
-	log.Printf("Using retry strategy: %s", strategy)
+	// Resolve strategy (Auto encodes the measured collapse table as one
+	// rule; the other values parse literally).
+	strategy := resolveStrategyFlag(*strategyFlag, *numProducers)
 
 	if err := validateFlags(); err != nil {
 		log.Fatalf("Invalid flags: %v", err)
@@ -572,6 +569,23 @@ func positiveUint64(name string, v int) (uint64, error) {
 	return uint64(v), nil
 }
 
+// resolveStrategyFlag maps the -strategy flag to a strategy. "Auto"
+// resolves from the machine shape (see resolveAutoStrategy) and logs
+// the rule inputs; anything else parses literally.
+func resolveStrategyFlag(flagValue string, numProducers int) ring.RetryStrategy {
+	if strings.EqualFold(flagValue, "auto") {
+		strategy, reason := resolveAutoStrategy(numProducers, runtime.GOMAXPROCS(0))
+		log.Printf("Using retry strategy: %s (strategy=Auto: %s)", strategy, reason)
+		return strategy
+	}
+	strategy, err := parseStrategy(flagValue)
+	if err != nil {
+		log.Fatalf("Invalid strategy: %v", err)
+	}
+	log.Printf("Using retry strategy: %s", strategy)
+	return strategy
+}
+
 // parseStrategy converts a string flag to ring.RetryStrategy
 func parseStrategy(s string) (ring.RetryStrategy, error) {
 	switch strings.ToLower(s) {
@@ -588,8 +602,36 @@ func parseStrategy(s string) (ring.RetryStrategy, error) {
 	case "hybrid":
 		return ring.Hybrid, nil
 	default:
-		return ring.SleepBackoff, fmt.Errorf("unknown strategy: %s (valid: SleepBackoff, NextShard, RandomShard, AdaptiveBackoff, SpinThenYield, Hybrid)", s)
+		return ring.SleepBackoff, fmt.Errorf("unknown strategy: %s (valid: SleepBackoff, NextShard, RandomShard, AdaptiveBackoff, SpinThenYield, Hybrid, Auto)", s)
 	}
+}
+
+// autoSTYRatio is the producers/GOMAXPROCS ratio at and below which
+// strategy=Auto selects SpinThenYield. A conservative interpolation of
+// the measured collapse table: STY held at 16/24 (0.67) and collapsed at
+// 32/24 (1.33) and 16/8 (2.0) on homogeneous classes; the heterogeneous
+// Apple class collapsed already at 16/15 (1.07). PLAN-PERFORMANCE-NEXT
+// Phase C.2 pins the boundary on 24t and Apple before the constant is
+// trusted.
+const autoSTYRatio = 0.75
+
+// resolveAutoStrategy implements the strategy=Auto rule: producers at or
+// below autoSTYRatio × GOMAXPROCS → SpinThenYield (the undersubscribed
+// machine can afford spinning, so take the latency win), otherwise
+// AdaptiveBackoff (spinners compete with producers for cores once
+// oversubscribed; AdaptiveBackoff holds the ceiling). The returned reason
+// string carries the rule inputs so the choice is auditable from logs.
+func resolveAutoStrategy(numProducers, gomaxprocs int) (ring.RetryStrategy, string) {
+	if gomaxprocs < 1 {
+		gomaxprocs = 1
+	}
+	ratio := float64(numProducers) / float64(gomaxprocs)
+	if ratio <= autoSTYRatio {
+		return ring.SpinThenYield, fmt.Sprintf("producers=%d ≤ %.2f×GOMAXPROCS=%d (ratio %.2f)",
+			numProducers, autoSTYRatio, gomaxprocs, ratio)
+	}
+	return ring.AdaptiveBackoff, fmt.Sprintf("producers=%d > %.2f×GOMAXPROCS=%d (ratio %.2f)",
+		numProducers, autoSTYRatio, gomaxprocs, ratio)
 }
 
 // setupProfiler initializes the requested profiler.

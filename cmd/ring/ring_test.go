@@ -2,7 +2,10 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+
+	ring "github.com/randomizedcoder/go-lock-free-ring"
 )
 
 // calculateRingSizeTests is the table for TestCalculateRingSize; it is
@@ -417,5 +420,68 @@ func BenchmarkNextPowerOf2(b *testing.B) {
 				nextPowerOf2(input)
 			}
 		})
+	}
+}
+
+// resolveAutoStrategyTests is the table for TestResolveAutoStrategy; it
+// pins the strategy=Auto rule at the measured collapse-table points
+// (STRATEGY-TEST-ANALYSIS.md): STY holds at 16/24 (0.67), collapses at
+// 32/24 (1.33) and 16/8 (2.0), and the heterogeneous Apple class
+// collapsed already at 16/15 (1.07) — every point above 0.75 must
+// resolve to AdaptiveBackoff.
+var resolveAutoStrategyTests = []struct {
+	name         string
+	producers    int
+	gomaxprocs   int
+	want         ring.RetryStrategy
+	wantInReason string
+}{
+	{name: "1p/1t (ratio 1.0 → AB)", producers: 1, gomaxprocs: 1, want: ring.AdaptiveBackoff},
+	{name: "3p/4t boundary (0.75)", producers: 3, gomaxprocs: 4, want: ring.SpinThenYield},
+	{name: "8p/24t", producers: 8, gomaxprocs: 24, want: ring.SpinThenYield},
+	{name: "16p/24t held (0.67)", producers: 16, gomaxprocs: 24, want: ring.SpinThenYield},
+	{name: "18p/24t boundary (0.75)", producers: 18, gomaxprocs: 24, want: ring.SpinThenYield},
+	{name: "16p/15t Apple collapsed (1.07)", producers: 16, gomaxprocs: 15, want: ring.AdaptiveBackoff},
+	{name: "20p/24t (0.83)", producers: 20, gomaxprocs: 24, want: ring.AdaptiveBackoff},
+	{name: "32p/24t collapsed (1.33)", producers: 32, gomaxprocs: 24, want: ring.AdaptiveBackoff},
+	{name: "16p/8t collapsed (2.0)", producers: 16, gomaxprocs: 8, want: ring.AdaptiveBackoff},
+}
+
+func TestResolveAutoStrategy(t *testing.T) {
+	for _, tt := range resolveAutoStrategyTests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, reason := resolveAutoStrategy(tt.producers, tt.gomaxprocs)
+			if got != tt.want {
+				t.Errorf("resolveAutoStrategy(%d, %d) = %v, want %v",
+					tt.producers, tt.gomaxprocs, got, tt.want)
+			}
+			for _, needle := range []string{
+				"producers=" + fmt.Sprint(tt.producers),
+				"GOMAXPROCS=" + fmt.Sprint(tt.gomaxprocs),
+				"ratio",
+			} {
+				if !strings.Contains(reason, needle) {
+					t.Errorf("reason %q missing %q", reason, needle)
+				}
+			}
+		})
+	}
+}
+
+// TestResolveAutoStrategyDegenerate pins the guard: GOMAXPROCS < 1 is
+// clamped so the ratio never divides by zero.
+func TestResolveAutoStrategyDegenerate(t *testing.T) {
+	got, reason := resolveAutoStrategy(16, 0)
+	if got != ring.AdaptiveBackoff || !strings.Contains(reason, "GOMAXPROCS=1") {
+		t.Errorf("resolveAutoStrategy(16, 0) = %v, %q; want AdaptiveBackoff with GOMAXPROCS=1", got, reason)
+	}
+}
+
+// TestParseStrategyRejectsAuto documents that parseStrategy is the
+// literal-strategy parser only: "auto" is resolved by main from
+// producers and GOMAXPROCS, never parsed as a constant.
+func TestParseStrategyRejectsAuto(t *testing.T) {
+	if _, err := parseStrategy("auto"); err == nil {
+		t.Error(`parseStrategy("auto") = nil error; Auto is main's job (see resolveAutoStrategy)`)
 	}
 }

@@ -14,6 +14,16 @@ project uses semantic versioning.
 
 ### Added
 
+- `cmd/ring -strategy=Auto` (PLAN-PERFORMANCE-NEXT Phase C.1):
+  resolves the retry strategy from the machine shape at startup —
+  `producers ≤ 0.75 × GOMAXPROCS → SpinThenYield` (undersubscribed:
+  take the latency win), `else AdaptiveBackoff` (oversubscribed:
+  spinners compete with producers for cores; AdaptiveBackoff holds the
+  ceiling). The choice and its rule inputs are logged at startup. The
+  constant is a conservative interpolation of the measured collapse
+  table; Phase C.2 pins the boundary on the 24-thread and Apple classes
+  before it is trusted.
+
 - Paired v1/v2 drain benches (PLAN-PERFORMANCE-NEXT Phase D):
   `drain_cycle_bench_test.go` (root) and `v2/drain_cycle_bench_test.go`,
   identical shape and pacing in both modules. Micro:

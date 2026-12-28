@@ -4,11 +4,12 @@ Tracking document for [PLAN-PERFORMANCE-NEXT.md](PLAN-PERFORMANCE-NEXT.md);
 updated in the same PR as the work it records. Evidence links point at
 artifact archives or in-repo tests/docs.
 
-Overall: **2 of 10 tasks done** · plan accepted 2026-12-27 · execution
+Overall: **3 of 10 tasks done** · plan accepted 2026-12-27 · execution
 order: B, D (measurement) → C (harness) → A (library cycle) → E
 (conditional) · B.1's decision rule fired: no small-class deficit, A
 re-ranked behind C · D.1's decline rule fired: typed drain does not move
-the ceiling · machine classes now include Apple M5 Pro (5P+10E,
+the ceiling · C.1 shipped (`strategy=Auto` in cmd/ring, constant pending
+the C.2 boundary pin) · machine classes now include Apple M5 Pro (5P+10E,
 darwin/arm64)
 
 Legend: ⬜ Not started · 🔄 In progress (note the branch) · ✅ Done (PR +
@@ -18,7 +19,7 @@ evidence required — no ✅ without evidence) · 🚫 declined (rule cited)
 |-------|------|------|--------|
 | A — Parallel consumers | 5 | 0 | ⬜ un-freezes DESIGN §8 (new cycle) |
 | B — High-offer gap | 1 | 1 | ✅ rule fired — A re-ranked behind C |
-| C — Strategy auto-select | 2 | 0 | ⬜ harness only |
+| C — Strategy auto-select | 2 | 1 | 🔄 C.1 shipped; C.2 boundary pin pending |
 | D — v2 typed drain | 1 | 1 | ✅ rule fired — ceiling unmoved |
 | E — Shard-activity bitmap | 1 | 0 | ⬜ conditional on A–D |
 
@@ -50,7 +51,7 @@ evidence required — no ✅ without evidence) · 🚫 declined (rule cited)
 | A.4 | No-regression: readers=1, all three suites, 2-core + one wide class, ±1% of recorded matrices | ⬜ | — | — |
 | A.5 | Productionize: v2 mirror, README/DESIGN record, CHANGELOG at release | ⬜ | — | — |
 | B.1 | 16p×200 × cadences {5,10,20,50}ms × {SB,AB,NS} on 2c/4t/6t/8t/24t; dated ceiling-fraction table | ✅ | 2026-12-28 | Six classes (2c/4t/6t/8t loads 0.00–0.69 idle-gated; l2 3.17–4.82 environment recorded; **Apple M5 Pro 5P+10E darwin/arm64 added as a sixth class**, shared-desktop load 0.89–2.15). Every cell ≥ 97.7% of the model ceiling — 2-core completes 1000-item batches at 5 ms (99.3%), Apple 100.0% at 5 ms, l2 5 ms cells match the 2026-12-25 baseline. **Decision rule fired: no small-class deficit; A is exceed-2320 only, re-ranked behind C.** Bonus records: B.2 floor holds on ARM (gate 800.0, ring 8192; user-sized 1024 → 146.5, `shard-harvest-cap` fires — sixth class, second architecture, zero false positives); labeled C.2 preview: STY collapses at 1.07× oversubscription on heterogeneous cores (47.3% at 5 ms, rejects/writes 14.5–55.3) — C.2 now pins the boundary on 24t and Apple. Dated section + artifacts: STRATEGY-TEST-ANALYSIS.md (B.1, 2026-12-28), `~/b1-apple` on dave-m5, `~/b1` on hp5/l2 |
-| C.1 | cmd/ring `strategy=Auto` (producers ≤ 0.75×GOMAXPROCS → STY else AB); log the choice | ⬜ | — | — |
+| C.1 | cmd/ring `strategy=Auto` (producers ≤ 0.75×GOMAXPROCS → STY else AB); log the choice | ✅ | 2026-12-28 | `resolveAutoStrategy` (cmd/ring/ring.go) with `autoSTYRatio = 0.75`; the choice and its inputs (producers, GOMAXPROCS, ratio) are logged: `Using retry strategy: SpinThenYield (strategy=Auto: producers=16 ≤ 0.75×GOMAXPROCS=24 (ratio 0.67))`. Unit table pins every measured collapse-table point (16/24→STY, 18/24 boundary→STY, 16/15 Apple→AB, 20/24→AB, 32/24→AB, 16/8→AB, 3/4 boundary→STY, 1/1→AB, gomaxprocs<1 clamped) + `parseStrategy` still rejects "auto" (Auto is main's job). Smoke: taskset 2-thread run resolves 1p→STY (0.50) via ambient GOMAXPROCS. Flag help + README row/guidance updated. The 0.75 constant is provisional until C.2 pins the boundary on 24t and Apple |
 | C.2 | Pin the STY boundary on 24t (18/20/24/28p, success-zone rates); refine or falsify the ratio | ⬜ | — | — |
 | D.1 | Paired v1/v2 benches: micro (drain ns/op, allocs/op) + macro (5 ms cadence cell, 2c + 8t) | ✅ | 2026-12-28 | hp5, tree 3af1a11 + bench files (loads 0.00 at gate, logged per step; artifacts `~/d1bench`). New paired harness: `drain_cycle_bench_test.go` (root) + `v2/drain_cycle_bench_test.go`, identical shape/pacing. Micro (1000-item produce+drain cycle, medians of 5, ns/op ÷ 1000): 2c — v1 38.58, `Ring[any]` 38.57 (−0.03%), `Ring[*packet]` 36.58 (**−5.2%**, ~2 ns/item); 8t — 38.55 / 38.57 (+0.06%) / 36.62 (**−5.0%**). `Ring[any]` = exact v1 parity; the typing win is real and class-invariant. Macro (1600 offered, medians of 3): 2c — 1594/1594/1595 Mb/s (+0.06%), 0 drops; 8t — 1598/1598/1598 (0.00%), ~0 drops. **Decline rule fires (< 0.5% both classes): typed drain does not move the ceiling** — 2 µs saved per 5 ms wake = 0.04% of cadence budget; the 2c↔8t residual (1594 vs 1598) is class scheduling, not drain cost. Methodology record: the first draft dropped on first rejection — 16 perpetual spinners starved the 2-core consumer (344 Mb/s, 78% drops); replicating `writeWithSleepBackoff` (10 attempts / 10 ms sleeps / 100 rounds) restores 1594 — the SleepBackoff valve is load-bearing on small classes. All 0 allocs/op on every path |
 | E.1 | Conditional: bitmap prototype, 8p×64sh movers on 4t/6t/8t; decline below +2% | ⬜ | — | — |

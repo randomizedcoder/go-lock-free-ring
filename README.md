@@ -349,6 +349,7 @@ When a shard is full, the ring buffer supports multiple retry strategies. Each s
 | **AdaptiveBackoff** | Exponential backoff with jitter on same shard. Graceful degradation under load. |
 | **SpinThenYield** | Yield processor (`runtime.Gosched()`) instead of sleeping. Lowest latency, highest CPU. |
 | **Hybrid** | Combines NextShard traversal with AdaptiveBackoff. For complex scenarios. |
+| **Auto** | *cmd/ring flag:* `producers ≤ 0.75 × GOMAXPROCS` → `SpinThenYield`, else `AdaptiveBackoff`. Logs the rule inputs. |
 | **AutoAdaptive** ⭐ | **Starts in Yield mode for high throughput (~6M ops/sec), automatically relaxes to Sleep after idle threshold.** Best for high-throughput scenarios that also need CPU-friendliness when idle. |
 
 #### Strategy Selection Guide
@@ -364,7 +365,9 @@ When a shard is full, the ring buffer supports multiple retry strategies. Each s
 | **Bursty workloads** | `BurstyTrafficConfig()` | Long warmup period between bursts |
 | **Legacy behavior** | `LegacySleepConfig()` | Original SleepBackoff strategy |
 
-⚠️ **Avoid `SpinThenYield` above ~16 producers** - its spinning retry threads starve the producer goroutines once spinners compete with producers for cores (78–90% drops at 32 producers; see `documentation/STRATEGY-TEST-ANALYSIS.md`).
+⚠️ **Avoid `SpinThenYield` above ~16 producers** - its spinning retry threads starve the producer goroutines once spinners compete with producers for cores (78–90% drops at 32 producers; see `documentation/STRATEGY-TEST-ANALYSIS.md`). The collapse tracks the producers/GOMAXPROCS ratio, not the absolute count — it held at 16 producers on 24 threads (0.67×) and collapsed at 16 on 8 (2.0×) and, on heterogeneous P+E cores, at 16 on 15 (1.07×).
+
+💡 **cmd/ring's `strategy=Auto` encodes that guidance as one rule:** `producers ≤ 0.75 × GOMAXPROCS → SpinThenYield` (the machine is undersubscribed, take the latency win), `otherwise AdaptiveBackoff` (spinners compete with producers for cores; AdaptiveBackoff holds the ceiling). The choice and its inputs (producers, GOMAXPROCS, ratio) are logged at startup.
 
 💡 **Why AutoAdaptive?** At high rates, `time.Sleep()` becomes a bottleneck (~1ms minimum granularity). `runtime.Gosched()` (Yield) achieves ~25M ops/sec. AutoAdaptive automatically uses Yield when active and only sleeps after sustained idle periods.
 

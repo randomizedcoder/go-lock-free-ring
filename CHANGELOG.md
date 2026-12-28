@@ -20,9 +20,13 @@ project uses semantic versioning.
   take the latency win), `else AdaptiveBackoff` (oversubscribed:
   spinners compete with producers for cores; AdaptiveBackoff holds the
   ceiling). The choice and its rule inputs are logged at startup. The
-  constant is a conservative interpolation of the measured collapse
-  table; Phase C.2 pins the boundary on the 24-thread and Apple classes
-  before it is trusted.
+  constant was a conservative interpolation of the measured collapse
+  table; Phase C.2 has now pinned the boundary on the 24-thread and
+  Apple classes — STY holds at ratios ≤ 0.83 (homogeneous) / 0.80
+  (heterogeneous) and collapses at ≥ 1.00 / 1.07, a monotone
+  producers/GOMAXPROCS ratio on both architectures — validating 0.75
+  with margin (see STATUS-PERFORMANCE-NEXT.md and
+  STRATEGY-TEST-ANALYSIS.md).
 
 - Paired v1/v2 drain benches (PLAN-PERFORMANCE-NEXT Phase D):
   `drain_cycle_bench_test.go` (root) and `v2/drain_cycle_bench_test.go`,

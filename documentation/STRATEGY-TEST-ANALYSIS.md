@@ -532,3 +532,83 @@ What the instrumentation *found* is the forward roadmap:
    baseline machine) — the deferred no-regression check closed 36/36.
    Remaining refinement: a clean idle 24-core re-run on l, armed as an
    idle-gated watcher, pending its VM workload.)*
+
+### C.2 — the STY boundary is a producers/GOMAXPROCS ratio, pinned on both a homogeneous wide class and the heterogeneous Apple class (2026-12-28)
+
+[PLAN-PERFORMANCE-NEXT.md](PLAN-PERFORMANCE-NEXT.md) Phase C. `cmd/ring
+-strategy=Auto` resolves `producers ≤ 0.75 × GOMAXPROCS → SpinThenYield,
+else AdaptiveBackoff`; the constant was a conservative interpolation
+(holds at 16/24 = 0.67, collapses at 32/24 = 1.33 and — per the idle
+8-thread series — 8/8 = 1.0 shows 9.5% reject distress). C.2 pins where
+the transition actually sits. Cells: 1600 Mb/s offered (success zone),
+5 ms cadence, 16 shards, 10 s, STY vs AB.
+
+**Boundary matrix** (real packet loss = 1 − writes/offered; offered
+1,379,310 per cell):
+
+| Class (GOMAXPROCS) | producers | ratio | STY loss | AB loss |
+|---|---|---|---|---|
+| l2 24t | 18 | 0.75 | 0.09% (holds) | 0.03% |
+| l2 24t | 20 | 0.83 | 0.002% (holds) | 0.002% |
+| l2 24t | 24 | 1.00 | **54.2% — collapse** | 0.04% |
+| l2 24t | 28 | 1.17 | **42.8% — collapse** | 0.03% |
+| Apple 15t | 8 | 0.53 | 0% (holds) | 0% |
+| Apple 15t | 11 | 0.73 | 0% (holds) | 0% |
+| Apple 15t | 12 | 0.80 | 0% (holds) | 0% |
+| Apple 15t | 16 | 1.07 | **51.1% — collapse** | ~0% |
+
+The boundary is a **producers/GOMAXPROCS ratio, monotone, on both
+architectures**: homogeneous 24t holds through 0.83 and collapses at
+1.00; the heterogeneous Apple class holds through 0.80 and collapses at
+1.07 — the earlier fear that P+E heterogeneity collapses at materially
+lower ratios is not borne out (0.80 holds). The heterogeneous class is
+*stricter* in one respect: its collapse point (1.07) sits closer to its
+hold point (0.80) than the homogeneous class's measured span suggests,
+so the unmeasured gap (0.80, 1.07] on Apple is where its boundary lives.
+
+**Environment (recorded per step, artifacts `~/c2` on l2 and
+`~/c2-apple` on dave-m5):** l2 ran under heavier shared load than the B.1
+campaign (loadavg 12–28 across the steps vs. B.1's 3.2–4.8; the
+persistent stack plus QEMU activity); Apple ran at 5.6–11.0. Direction
+of error is one-sided: every AB cell sustained its model rate exactly
+(1600.01–1600.26 at 1600 offered; 2321.26 vs. B.1's 2319.6 at 3200
+offered), so the load did not interfere with the drain path — and
+hold-points that hold under load hold a fortiori idle, while collapse
+points under load only lower-bound the idle boundary (which can only sit
+higher). 0.75 is below every measured hold-point on both classes.
+
+**Verdict: the 0.75 constant is validated and kept** — one clean step
+below the tightest measured hold band (0.80/0.83), with the idle 8t
+series (ratio 1.0 → 9.5% reject distress) bounding the homogeneous
+boundary from above at the same ratio where l2 collapses under load.
+
+### C.2 acceptance — Auto never more than 1% below AdaptiveBackoff (2026-28-12, artifacts `~/c2-accept`)
+
+Same-window STY/AB/Auto pairs on the cells where Auto diverges from AB
+(all other class/cell combinations resolve Auto = AB by rule and are
+covered analytically; tree `5a29dac` on all three hosts):
+
+| Class | Cell (ratio, Auto→) | STY | AB | Auto | Auto/AB |
+|---|---|---|---|---|---|
+| Apple 15t | 8p×100 (0.53→STY) | 800.01 | 800.01 | — | = |
+| Apple 15t | 8p×200 (0.53→STY) | 1599.98 | 1599.99 | 1599.98 (STY) | 100.00% |
+| l2 24t | 8p×100 (0.33→STY) | 799.99 | 800.00 | — | = |
+| l2 24t | 8p×200 (0.33→STY) | 1600.00 | 1600.03 | 1600.03 (STY) | 100.00% |
+| l2 24t | 16p×200 (0.67→STY) | 2319.83 | 2321.26 | 2320.45 (STY) | 99.965% |
+| hp5 8t | 16p×200 (2.00→AB) | — | 2320.07 | 2320.00 (AB) | 99.997% |
+
+hp5 idle-gated (loadavg 0.00 both steps); every Auto run logged the rule
+and its inputs, and every resolution matches the rule (0.53/0.33/0.67 →
+SpinThenYield; 2.00 → AdaptiveBackoff). The 3200-offered cells cap at the
+2320 cadence ceiling for every strategy (structural, see B.1).
+
+**Acceptance (a) holds: no Auto cell more than 1% below AdaptiveBackoff
+(worst 99.965%).** Acceptance (b) is vacuous in the measured set — no
+cell has STY ≥ AB + 1% in throughput (STY's advantage is latency and
+its sleep-free retry path, not rate); the rule's STY picks cost nothing
+in sustained rate on any measured cell. One recorded characteristic: at
+structural overload (3200 offered, 16p×200 on 24t) STY runs an 84%
+reject ratio vs. AB's 7% — rate-neutral on the undersubscribed wide
+machine, but CPU-wasteful; Auto only sees producers/GOMAXPROCS, not
+offered load, so this is inherent to the rule and documented rather than
+fixed.

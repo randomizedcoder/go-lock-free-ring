@@ -162,6 +162,24 @@ README guidance stands alone. If C.2 shows the collapse boundary is not
 a producers/GOMAXPROCS ratio (absolute count or non-monotone), record
 that and demote Auto to guidance-only even if (a) holds.
 
+**Recorded (2026-12-28, `~/c2` on l2, `~/c2-apple` on dave-m5,
+`~/c2-accept` on all three):** done, both tasks. The boundary **is a
+producers/GOMAXPROCS ratio, monotone, on both architectures**: l2 24t
+holds at 0.75/0.83 and collapses at 1.00/1.17; Apple 15t holds at
+0.53/0.73/0.80 and collapses at 1.07 (heterogeneous P+E does not
+collapse early — 0.80 holds). **The 0.75 constant is validated and
+kept** — one step below the tightest measured hold band, with the
+asymmetric-load framing one-sided in its favor (hold-points held under
+loadavg 12–28; collapse points under load only lower-bound the idle
+boundary). Acceptance: (a) holds — same-window Auto/AB pairs on every
+cell where the rule diverges (Apple 8p, l2 8p/16p, hp5 16p) show the
+worst Auto at 99.965% of AB; (b) vacuous — no measured cell has STY ≥
+AB+1% in rate (STY's value is latency). Recorded characteristic: at
+structural overload STY runs an 84% reject storm vs. AB's 7% —
+rate-neutral on undersubscribed wide machines, CPU-wasteful; Auto
+cannot see offered load, documented rather than fixed. Details and
+tables: STRATEGY-TEST-ANALYSIS.md (C.2 sections, 2026-12-28).
+
 ## Phase D — v2 typed drain (make-or-break measurement)
 
 **Goal:** anchor 4's shortfall (1590.3 on 2c vs 1600.0 on 24t) — is it

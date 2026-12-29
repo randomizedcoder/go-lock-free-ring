@@ -222,3 +222,57 @@ func TestExternalAPIReadBatchEmpty(t *testing.T) {
 		t.Errorf("ReadBatchInto on empty ring len = %d, want 0", len(buf))
 	}
 }
+
+// TestExternalAPIReaderFanout covers the ShardedRingReader fan-out from
+// its public surface only: constructor validation, disjoint contiguous
+// blocks, and a two-reader drain that delivers every item exactly once.
+func TestExternalAPIReaderFanout(t *testing.T) {
+	r, err := ring.NewShardedRing(1024, 8)
+	if err != nil {
+		t.Fatalf("NewShardedRing(1024, 8) = %v, want nil", err)
+	}
+	if _, err := r.NewReader(0, 3); err == nil {
+		t.Error("NewReader(0, 3) = nil error, want uneven-split error (3 does not divide 8)")
+	}
+	if _, err := r.NewReader(2, 2); err == nil {
+		t.Error("NewReader(2, 2) = nil error, want out-of-range error")
+	}
+	r0, err := r.NewReader(0, 2)
+	if err != nil {
+		t.Fatalf("NewReader(0, 2) = %v, want nil", err)
+	}
+	r1, err := r.NewReader(1, 2)
+	if err != nil {
+		t.Fatalf("NewReader(1, 2) = %v, want nil", err)
+	}
+
+	// Shard i (producerID i mod 8) receives value i; the lower four
+	// shards belong to r0, the upper four to r1.
+	for i := uint64(0); i < 8; i++ {
+		if !r.Write(i, i) {
+			t.Fatalf("Write(%d, %d) = false, want true", i, i)
+		}
+	}
+	got0 := r0.ReadBatch(8)
+	if len(got0) != 4 {
+		t.Fatalf("reader 0 ReadBatch = %d items, want 4", len(got0))
+	}
+	for _, v := range got0 {
+		if n := v.(uint64); n >= 4 {
+			t.Errorf("reader 0 got value %d from shard %d, want a lower-half shard", n, n)
+		}
+	}
+	got1 := r1.ReadBatch(8)
+	if len(got1) != 4 {
+		t.Fatalf("reader 1 ReadBatch = %d items, want 4", len(got1))
+	}
+	for _, v := range got1 {
+		if n := v.(uint64); n < 4 {
+			t.Errorf("reader 1 got value %d from shard %d, want an upper-half shard", n, n)
+		}
+	}
+	// Both blocks now empty: an idle wake is a valid, observable state.
+	if items := r0.ReadBatch(8); len(items) != 0 {
+		t.Errorf("reader 0 idle ReadBatch = %d items, want 0", len(items))
+	}
+}

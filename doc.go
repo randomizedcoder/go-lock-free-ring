@@ -16,4 +16,15 @@
 // detector for.
 //
 // Len, Cap, and NumShards are safe to call from any goroutine.
+//
+// # Reader fan-out (multiple consumers)
+//
+// ShardedRingReader (reader.go) extends this model to N consumers: the
+// shards are partitioned into contiguous blocks, and each reader owns
+// one block, so every shard still has exactly one draining goroutine.
+// Each ShardedRingReader carries its own single-consumer contract (use
+// it from exactly one goroutine), and ring-level consumer methods must
+// not run while readers are active — they walk every shard. Consumer-side
+// metrics are atomic (multiple readers may account concurrently); the
+// producer-side contract is unchanged.
 package ring

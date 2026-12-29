@@ -119,6 +119,15 @@ the event is global:
 | `Reads` | global | `TryRead`/`ReadBatchInto` successful item (single consumer; plain `uint64`) |
 | `DrainWakeups` / `DrainIdleWakeups` | global | per `ReadBatchInto` call / zero-item call (plain) |
 
+> **Amendment A5 (2026-12-28, PLAN-PERFORMANCE-NEXT Phase A):** the
+> consumer-side fields (`Reads`, `DrainWakeups`, `DrainIdle`) are now
+> atomic — multiple `ShardedRingReader` goroutines may drain disjoint
+> shard blocks concurrently and account into the same container. The
+> plain-representation license above still describes the increments'
+> *cost shape*: one increment per wake and one per drained batch, never
+> per item, so the atomic adds do not scale with drain size and the
+> overhead rows of §8 are unaffected (the write path is untouched).
+
 `CasFailures`/`SlotContended`/`StaleSnapshot` are the diagnostic trio: a
 shard losing CAS races with space available (high CasFailures, low
 FullRejected) points at *shard mapping* (producers funneled onto one shard);

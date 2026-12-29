@@ -78,6 +78,20 @@ there"); this is a new cycle with its own evidence bar.
   counters are already atomic. Gate: a `-race` test with 2 concurrent
   readers over a shared ring passes; single-reader metrics output is
   unchanged.
+
+**A.1 recorded (2026-12-28, PR #35):** shipped. `reader.go` —
+  `NewReader(group, groups)` validates (groups ≥ 1, divides S, group in
+  range) and returns a reader owning block
+  [group·S/groups, (group+1)·S/groups) with per-reader rotation
+  (`wakeups & blockMask`, the readStartShard mechanism confined to the
+  block). Consumer metrics are atomic (per-wake and per-batch
+  increments, never per item — the §8 cost shape is preserved; write
+  path untouched). Gates passed: `TestTwoReadersRaceLossless` — 2
+  readers × 8 writers, 100k items, lossless under `-race`;
+  `TestSingleReaderMetricsUnchanged` — Reads/DrainWakeups/DrainIdle/
+  Writes exactly as before; block coverage/disjointness and rotation
+  histogram pinned; external-API fan-out test added (P6.4 suite).
+  DESIGN §5 amendment A5 records the representation change.
 - **A.2 Harness:** cmd/ring `-readers=N` (default 1). One ticker; each
   tick signals all N readers (preserves the wake-cadence model: N ×
   capacity). N=1 must take the exact current code path.

@@ -187,15 +187,7 @@ func run() int {
 
 	// Create B-tree
 	tree := btree.New(*btreeDegree)
-
-	// B-tree population for the final report: the tree itself for the
-	// single-consumer path; for a reader fan-out each reader owns a tree,
-	// and the unique-sequence population is exactly consumed − trimmed
-	// (every insert adds one item, every trim removes one).
-	treeLen := tree.Len
-	if *readersFlag > 1 {
-		treeLen = func() int { return int(consumedCount.Load() - trimmedCount.Load()) }
-	}
+	treeLen := btreeLenFn(tree)
 
 	// Layer 2 diagnostics (design §6): setupDiagnostics reads the flag,
 	// enables the ring's Layer-1 metrics, and captures the memstats
@@ -350,6 +342,23 @@ func producer(ctx context.Context, wg *sync.WaitGroup, id uint64,
 		for time.Now().UnixNano() < expectedTime {
 			_ = expectedTime
 		}
+	}
+}
+
+// btreeLenFn reports the B-tree population for the final report: the
+// tree itself for the single-consumer path; for a reader fan-out each
+// reader owns a tree, and the unique-sequence population is exactly
+// consumed − trimmed (every insert adds one item, every trim removes one).
+func btreeLenFn(tree *btree.BTree) func() int {
+	if *readersFlag <= 1 {
+		return tree.Len
+	}
+	return func() int {
+		n := consumedCount.Load() - trimmedCount.Load()
+		if n > uint64(math.MaxInt) { // bound the conversion (gosec G115)
+			return math.MaxInt
+		}
+		return int(n)
 	}
 }
 

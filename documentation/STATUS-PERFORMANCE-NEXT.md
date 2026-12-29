@@ -4,16 +4,19 @@ Tracking document for [PLAN-PERFORMANCE-NEXT.md](PLAN-PERFORMANCE-NEXT.md);
 updated in the same PR as the work it records. Evidence links point at
 artifact archives or in-repo tests/docs.
 
-Overall: **9 of 10 tasks done** · plan accepted 2026-12-27 · execution
-order: B, D (measurement) → C (harness) → A (library cycle) → E
-(conditional) · B.1's decision rule fired: no small-class deficit, A
-re-ranked behind C · D.1's decline rule fired: typed drain does not move
-the ceiling · **Phase C complete: Auto shipped and accepted, boundary
-pinned as a ratio on both architectures** · **Phase A complete: the
-gate passed at 100.0% of offered (decline rule nowhere near), the model
-holds through N=8, no regression on either class** · only E.1 remains
-(conditional on post-A movers) · machine classes now include Apple M5
-Pro (5P+10E, darwin/arm64)
+Overall: **9 of 10 tasks done, 1 declined by trigger — PLAN COMPLETE**
+(2026-12-28) · plan accepted 2026-12-27 · execution order: B, D
+(measurement) → C (harness) → A (library cycle) → E (conditional) ·
+B.1's decision rule fired: no small-class deficit, A re-ranked behind C ·
+D.1's decline rule fired: typed drain does not move the ceiling ·
+**Phase C complete: Auto shipped and accepted, boundary pinned as a
+ratio on both architectures** · **Phase A complete: the gate passed at
+100.0% of offered (decline rule nowhere near), the model holds through
+N=8, no regression on either class** · **Phase E declined by trigger:
+no qualifying mover exists in the post-A evidence (r1 at exactly the
+model; 72/72 wide-class cells within −0.07%; 2-core scatter is class
+noise) and Anchor 5 bounds the win at ~1%** · machine classes include
+Apple M5 Pro (5P+10E, darwin/arm64)
 
 Legend: ⬜ Not started · 🔄 In progress (note the branch) · ✅ Done (PR +
 evidence required — no ✅ without evidence) · 🚫 declined (rule cited)
@@ -24,7 +27,7 @@ evidence required — no ✅ without evidence) · 🚫 declined (rule cited)
 | B — High-offer gap | 1 | 1 | ✅ rule fired — A re-ranked behind C |
 | C — Strategy auto-select | 2 | 2 | ✅ rule shipped, boundary pinned, acceptance holds |
 | D — v2 typed drain | 1 | 1 | ✅ rule fired — ceiling unmoved |
-| E — Shard-activity bitmap | 1 | 0 | ⬜ conditional on A–D |
+| E — Shard-activity bitmap | 1 | 0 | 🚫 **declined by trigger (2026-12-28)** — no mover > 2% below backoff anywhere in the post-A evidence; Anchor 5 bounds the win at ~1%; plan closes 9 executed + 1 declined |
 
 ---
 

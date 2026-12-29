@@ -296,6 +296,23 @@ implicated (Drain stats with itemsP50 = 0 and itemsP99 > 0, shard count
 ≫ producers). Anchor 5 already bounds the win at ~1% for the 8p×64sh
 shape — this phase exists only for shapes B/A make relevant.
 
+**E declined by trigger (2026-12-28, recorded with the Phase A
+records): the precondition does not hold anywhere in the post-A
+evidence.** The trigger requires a mover > 2% below the backoff
+family at a cold-shard-implicated cell. Post-A measurements show:
+readers=1 at 16p×200 sustains 2320.01/.16/.13 Mb/s — exactly 100.0%
+of the model (A.3, l2); all 72 wide-class suite cells sit within
+−0.07% of the recorded d24 matrix, so no backoff cell regressed (A.4,
+l2); the consumer cadence cells sustain exactly their model ceilings
+(1600/1600, 1160/1160, 580/580, 232/232 across D.1 and the suites);
+the 2-core contention movers are class scheduling noise — the same
+binary scatters ±12.28% against itself there (A.4, hp5), and 8
+producers on 16 shards is not the shard-count ≫ producers shape the
+trigger implicates. With no qualifying mover and Anchor 5 bounding the
+win at ~1% for the only relevant shape, the bitmap stays unprototyped.
+**PLAN-PERFORMANCE-NEXT closes: 9 executed, 1 declined by trigger —
+plan complete.**
+
 - **E.1 (bench-only prototype, not the default path):** per-shard
   `nonEmpty` flag, padded on the shard's line, set on the empty→nonempty
   write transition (relaxed store — once per burst, not per item),

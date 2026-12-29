@@ -95,6 +95,23 @@ there"); this is a new cycle with its own evidence bar.
 - **A.2 Harness:** cmd/ring `-readers=N` (default 1). One ticker; each
   tick signals all N readers (preserves the wake-cadence model: N ×
   capacity). N=1 must take the exact current code path.
+
+**A.2 recorded (2026-12-28, PR #36):** shipped. `-readers=N` (default 1;
+  validation: N ≥ 1, N | ringShards, N ≤ ringShards, and `-diag` must be
+  off — the diagnostics are single-consumer by design, DESIGN §6.2).
+  readers=1 dispatches to the exact current single-consumer path
+  (untouched); readers>1 delegates to `consumerMulti`: one ticker fans
+  out to N `readerGoroutine`s (one signal channel each, buffered 1,
+  non-blocking send — a busy reader coalesces ticks the same way the
+  runtime's ticker channel does in the single path). Each reader inserts
+  into its own B-tree (drain and payload parallelize together), trims to
+  its own cap, and publishes period counters once per wake (per-reader
+  plain locals — the same per-wake discipline as the ring metrics).
+  `[stats] btree=` is the consumed−trimmed derivation (unique sequences:
+  exact sum of tree populations without touching tree internals
+  concurrently). Guards and dispatch unit-tested; 2-reader and 4-reader
+  end-to-end runs clean under `-race` (0 warnings, 274k items);
+  `Starting:` logs readers=N.
 - **A.3 Scaling gate (the falsifiable prediction):** 16p×200 (3200
   offered) on 24t, AdaptiveBackoff. Single reader = 2320 (72.5%).
   **Acceptance: readers=2 sustains ≥ 3040 Mb/s (95% of offered) with

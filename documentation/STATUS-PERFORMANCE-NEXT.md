@@ -4,13 +4,13 @@ Tracking document for [PLAN-PERFORMANCE-NEXT.md](PLAN-PERFORMANCE-NEXT.md);
 updated in the same PR as the work it records. Evidence links point at
 artifact archives or in-repo tests/docs.
 
-Overall: **5 of 10 tasks done** · plan accepted 2026-12-27 · execution
+Overall: **6 of 10 tasks done** · plan accepted 2026-12-27 · execution
 order: B, D (measurement) → C (harness) → A (library cycle) → E
 (conditional) · B.1's decision rule fired: no small-class deficit, A
 re-ranked behind C · D.1's decline rule fired: typed drain does not move
 the ceiling · **Phase C complete: Auto shipped and accepted, boundary
-pinned as a ratio on both architectures** · Phase A underway: A.1
-shipped (reader API + atomic consumer metrics), A.2 harness next ·
+pinned as a ratio on both architectures** · Phase A underway: A.1 (reader
+API) and A.2 (`-readers=N` harness) shipped, A.3 scaling gate next ·
 machine classes now include Apple M5 Pro (5P+10E, darwin/arm64)
 
 Legend: ⬜ Not started · 🔄 In progress (note the branch) · ✅ Done (PR +
@@ -18,7 +18,7 @@ evidence required — no ✅ without evidence) · 🚫 declined (rule cited)
 
 | Phase | Tasks | Done | Status |
 |-------|------|------|--------|
-| A — Parallel consumers | 5 | 1 | 🔄 A.1 shipped; A.2–A.5 pending |
+| A — Parallel consumers | 5 | 2 | 🔄 A.3 scaling gate next |
 | B — High-offer gap | 1 | 1 | ✅ rule fired — A re-ranked behind C |
 | C — Strategy auto-select | 2 | 2 | ✅ rule shipped, boundary pinned, acceptance holds |
 | D — v2 typed drain | 1 | 1 | ✅ rule fired — ceiling unmoved |
@@ -47,7 +47,7 @@ evidence required — no ✅ without evidence) · 🚫 declined (rule cited)
 | Task | Description | Status | Date | Evidence |
 |------|-------------|--------|------|----------|
 | A.1 | Library: `ShardedRingReader` (contiguous shard blocks, per-reader rotation); metrics Reads/DrainWakeups/DrainIdle → atomic; `-race` 2-reader test | ✅ | 2026-12-28 | `reader.go`: `NewReader(group, groups)` (validation: groups ≥ 1, divides S, group in range) → reader owning [g·S/groups, (g+1)·S/groups) with per-reader rotation (`wakeups & blockMask`). Consumer metrics atomic (`metrics.go`): one Add per wake + one per batch, never per item — §8 cost shape preserved, write path untouched, DESIGN §5 amendment A5. Gates: `TestTwoReadersRaceLossless` (2 readers × 8 writers, 100k items, lossless, `-race`) ✓; `TestSingleReaderMetricsUnchanged` (Reads/Wakeups/Idle/Writes exactly as before) ✓; block coverage/disjointness + rotation histogram pinned; external-API fan-out test in the P6.4 suite. Full race suite green across all packages; lint ×2 + gosec clean |
-| A.2 | Harness: cmd/ring `-readers=N`, one ticker signaling N readers; N=1 = exact current path | ⬜ | — | — |
+| A.2 | Harness: cmd/ring `-readers=N`, one ticker signaling N readers; N=1 = exact current path | ✅ | 2026-12-28 | `-readers=N` (default 1; guards: N ≥ 1, N | ringShards, `-diag` must be off — single-consumer instrumentation). readers=1 = the untouched current path; readers>1 → `consumerMulti` (one ticker → per-reader buffered signal channels, non-blocking send = tick coalescing; per-reader B-trees; per-wake period publishing; `[stats] btree=` consumed−trimmed). Unit tests pin the guards; 2- and 4-reader end-to-end clean under `-race` (0 warnings, 274k items); full suite green; lint ×2 + gosec clean. Note for A.3: the scaling comparison must use `-diag=false` on both sides (the multi path requires it) |
 | A.3 | Scaling gate: 16p×200 on 24t, readers=2 ≥ 3040 Mb/s (~0 drops); then 32p×200 readers {2,4} saturation map | ⬜ | — | — |
 | A.4 | No-regression: readers=1, all three suites, 2-core + one wide class, ±1% of recorded matrices | ⬜ | — | — |
 | A.5 | Productionize: v2 mirror, README/DESIGN record, CHANGELOG at release | ⬜ | — | — |

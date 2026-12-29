@@ -485,3 +485,44 @@ func TestParseStrategyRejectsAuto(t *testing.T) {
 		t.Error(`parseStrategy("auto") = nil error; Auto is main's job (see resolveAutoStrategy)`)
 	}
 }
+
+// TestValidateFlagsReaders pins the Phase A.2 guards: readers must be
+// positive, divide ringShards evenly (the contiguous-block partition),
+// and cannot run with -diag (single-consumer instrumentation).
+func TestValidateFlagsReaders(t *testing.T) {
+	origReaders, origShards, origDiag := *readersFlag, *ringShards, *diagFlag
+	defer func() {
+		*readersFlag, *ringShards, *diagFlag = origReaders, origShards, origDiag
+	}()
+
+	*diagFlag = false
+	*ringShards = 16
+	cases := []struct {
+		name    string
+		readers int
+		wantErr bool
+	}{
+		{"one", 1, false},
+		{"two divides 16", 2, false},
+		{"four divides 16", 4, false},
+		{"zero", 0, true},
+		{"negative", -1, true},
+		{"three does not divide 16", 3, true},
+		{"seventeen exceeds 16", 17, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			*readersFlag = tc.readers
+			err := validateFlags()
+			if (err != nil) != tc.wantErr {
+				t.Errorf("validateFlags() with readers=%d: err=%v, wantErr=%v", tc.readers, err, tc.wantErr)
+			}
+		})
+	}
+
+	// diag conflict: readers>1 with diag on must fail even when valid.
+	*readersFlag, *diagFlag = 2, true
+	if err := validateFlags(); err == nil {
+		t.Error("validateFlags() with readers=2 diag=true: nil error, want the single-consumer diag conflict")
+	}
+}

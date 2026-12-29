@@ -14,6 +14,14 @@ project uses semantic versioning.
 
 ### Added
 
+- `cmd/ring -readers=N` (PLAN-PERFORMANCE-NEXT Phase A.2): fan the
+  consumer out to N reader goroutines, each owning a contiguous shard
+  block via `ShardedRingReader` — one wake ticker signals all readers,
+  preserving the wake-cadence model (N × drain capacity per wake). Each
+  reader inserts into its own B-tree. Default 1 is the exact
+  single-consumer path of record, untouched. Requires `-diag=false` (the
+  diagnostic instrumentation is single-consumer by design) and
+  `-readers` must divide `-ringShards` evenly.
 - `ShardedRingReader` (PLAN-PERFORMANCE-NEXT Phase A.1):
   `(*ShardedRing).NewReader(group, groups)` returns a reader owning the
   contiguous shard block [group·S/groups, (group+1)·S/groups), extending

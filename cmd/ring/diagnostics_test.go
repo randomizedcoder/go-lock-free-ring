@@ -188,7 +188,7 @@ func TestPrintFinalStatsDiagSuppression(t *testing.T) {
 		old := log.Writer()
 		log.SetOutput(&buf)
 		defer log.SetOutput(old)
-		printFinalStats(btree.New(32), diag)
+		printFinalStats(btree.New(32).Len, diag)
 		return buf.String()
 	}
 

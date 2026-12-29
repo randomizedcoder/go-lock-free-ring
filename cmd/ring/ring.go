@@ -58,6 +58,7 @@ var (
 	profilePath    = flag.String("profilepath", ".", "Profile output directory")
 	debugLevel     = flag.Int("debugLevel", 3, "Log verbosity (0-7)")
 	diagFlag       = flag.Bool("diag", true, "Enable diagnostic instrumentation (latency/drain histograms, ring metrics; -diag=false for A/B baseline)")
+	readersFlag    = flag.Int("readers", 1, "Number of consumer reader goroutines, each owning a contiguous shard block (PLAN-PERFORMANCE-NEXT Phase A; requires -diag=false and must divide -ringShards; 1 = the exact single-consumer path)")
 
 	// Strategy configuration flags
 	strategyFlag      = flag.String("strategy", "SleepBackoff", "Retry strategy: SleepBackoff, NextShard, RandomShard, AdaptiveBackoff, SpinThenYield, Hybrid, Auto (producers ≤ 0.75×GOMAXPROCS → SpinThenYield, else AdaptiveBackoff)")
@@ -187,6 +188,15 @@ func run() int {
 	// Create B-tree
 	tree := btree.New(*btreeDegree)
 
+	// B-tree population for the final report: the tree itself for the
+	// single-consumer path; for a reader fan-out each reader owns a tree,
+	// and the unique-sequence population is exactly consumed − trimmed
+	// (every insert adds one item, every trim removes one).
+	treeLen := tree.Len
+	if *readersFlag > 1 {
+		treeLen = func() int { return int(consumedCount.Load() - trimmedCount.Load()) }
+	}
+
 	// Layer 2 diagnostics (design §6): setupDiagnostics reads the flag,
 	// enables the ring's Layer-1 metrics, and captures the memstats
 	// baseline. -diag=false returns nil (pure A/B baseline).
@@ -202,8 +212,8 @@ func run() int {
 		BackoffMultiplier:  *backoffMultiplier,
 	}
 
-	log.Printf("Starting: %d producers @ %.1f Mb/s, ring=%d/%d shards, strategy=%s, btree max=%d, consumer every %dms",
-		*numProducers, *rateMbps, r.Cap(), *ringShards, strategy, *btreeSizeFlag, *frequencyMs)
+	log.Printf("Starting: %d producers @ %.1f Mb/s, ring=%d/%d shards, strategy=%s, btree max=%d, consumer every %dms, readers=%d",
+		*numProducers, *rateMbps, r.Cap(), *ringShards, strategy, *btreeSizeFlag, *frequencyMs, *readersFlag)
 
 	var wg sync.WaitGroup
 
@@ -267,12 +277,12 @@ func run() int {
 		}
 		// Nil diag: a timed-out shutdown may still have a live consumer, and
 		// the consumer-owned plain fields must not be read concurrently.
-		printFinalStats(tree, nil)
+		printFinalStats(treeLen, nil)
 		return 1
 	}
 
 	// Print final stats
-	printFinalStats(tree, diag)
+	printFinalStats(treeLen, diag)
 	return 0
 }
 
@@ -344,9 +354,15 @@ func producer(ctx context.Context, wg *sync.WaitGroup, id uint64,
 }
 
 // consumer reads packets from the ring and inserts them into the B-tree.
+// With -readers=1 (the default) this is the exact single-consumer path of
+// record; with -readers>1 it delegates to consumerMulti and returns.
 func consumer(ctx context.Context, wg *sync.WaitGroup,
 	r *ring.ShardedRing, tree *btree.BTree, packetSize uint64, diag *runDiag) {
 	defer wg.Done()
+	if *readersFlag > 1 {
+		consumerMulti(ctx, r, packetSize)
+		return
+	}
 
 	ticker := time.NewTicker(time.Duration(*frequencyMs) * time.Millisecond)
 	defer ticker.Stop()
@@ -448,6 +464,139 @@ func consumer(ctx context.Context, wg *sync.WaitGroup,
 			}
 			insertedThisPeriod = 0
 			trimmedThisPeriod = 0
+		}
+	}
+}
+
+// periodCounters aggregates the per-reader insert/trim counts for the
+// [stats] line. Readers publish once per wake (per-reader plain locals,
+// one atomic add per wake — the same discipline as the ring's consumer
+// metrics), never per item; the stats tick swaps the periods.
+type periodCounters struct {
+	inserted atomic.Uint64
+	trimmed  atomic.Uint64
+}
+
+// consumerMulti fans one wake ticker out to -readers reader goroutines,
+// each owning a contiguous shard block (PLAN-PERFORMANCE-NEXT A.2; the
+// wake-cadence model is preserved: N reader capacities per wake). Each
+// reader inserts into its own B-tree, so the drain walk and the payload
+// insert parallelize together; the [stats] btree= value is the
+// consumed−trimmed population (sequences are unique, so it equals the
+// sum of the per-reader tree lengths without touching tree internals
+// concurrently).
+func consumerMulti(ctx context.Context, r *ring.ShardedRing, packetSize uint64) {
+	n := *readersFlag
+	signals := make([]chan struct{}, n)
+	var period periodCounters
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		rd, err := r.NewReader(i, n)
+		if err != nil {
+			log.Fatalf("NewReader(%d, %d): %v", i, n, err)
+		}
+		signals[i] = make(chan struct{}, 1)
+		wg.Add(1)
+		go readerGoroutine(ctx, &wg, rd, signals[i], &period)
+	}
+
+	ticker := time.NewTicker(time.Duration(*frequencyMs) * time.Millisecond)
+	defer ticker.Stop()
+	statsTicker := time.NewTicker(time.Duration(*statsInterval) * time.Second)
+	defer statsTicker.Stop()
+	lastStatsTime := time.Now()
+
+	for {
+		select {
+		case <-ctx.Done():
+			// Each reader drains its own block on shutdown (the multi-path
+			// mirror of drainRing), then we join before the parent WaitGroup.
+			wg.Wait()
+			return
+		case <-ticker.C:
+			// Signal every reader; a still-busy reader coalesces (its
+			// buffered slot is full) — the same tick-coalescing the single
+			// path gets from the runtime's ticker channel.
+			for _, ch := range signals {
+				select {
+				case ch <- struct{}{}:
+				default:
+				}
+			}
+		case <-statsTicker.C:
+			if *debugLevel >= 3 {
+				now := time.Now()
+				elapsed := now.Sub(lastStatsTime).Seconds()
+				inserted := period.inserted.Swap(0)
+				trimmed := period.trimmed.Swap(0)
+				rateMbps := float64(inserted*packetSize*8) / elapsed / 1_000_000
+				btreeTotal := consumedCount.Load() - trimmedCount.Load()
+				log.Printf("[stats] inserted=%d trimmed=%d rate=%.2f Mb/s btree=%d ring=%d/%d produced=%d dropped=%d",
+					inserted, trimmed, rateMbps, btreeTotal, r.Len(), r.Cap(),
+					producedCount.Load(), droppedCount.Load())
+				lastStatsTime = now
+			}
+		}
+	}
+}
+
+// readerGoroutine drains its reader's shard block on every signal and
+// inserts into its own B-tree (unique sequences, so insert/trim counts
+// exactly track the tree population).
+func readerGoroutine(ctx context.Context, wg *sync.WaitGroup,
+	rd *ring.ShardedRingReader, signal <-chan struct{}, period *periodCounters) {
+	defer wg.Done()
+	tree := btree.New(*btreeDegree)
+	var insertedLocal, trimmedLocal uint64
+
+	publish := func() {
+		if insertedLocal > 0 {
+			period.inserted.Add(insertedLocal)
+			insertedLocal = 0
+		}
+		if trimmedLocal > 0 {
+			period.trimmed.Add(trimmedLocal)
+			trimmedLocal = 0
+		}
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			for {
+				items := rd.ReadBatch(1000)
+				if len(items) == 0 {
+					break
+				}
+				for _, item := range items {
+					pkt := item.(*Packet)
+					tree.ReplaceOrInsert(pkt)
+					consumedCount.Add(1)
+				}
+			}
+			publish()
+			return
+		case <-signal:
+			items := rd.ReadBatch(1000)
+			for _, item := range items {
+				pkt := item.(*Packet)
+				tree.ReplaceOrInsert(pkt)
+				insertedLocal++
+				consumedCount.Add(1)
+			}
+			for tree.Len() > *btreeSizeFlag {
+				oldest := tree.DeleteMin()
+				if oldest == nil {
+					break
+				}
+				pkt := oldest.(*Packet)
+				bufPool.Put(pkt.Data)
+				pkt.Data = nil
+				pktPool.Put(pkt)
+				trimmedLocal++
+				trimmedCount.Add(1)
+			}
+			publish()
 		}
 	}
 }
@@ -554,6 +703,26 @@ func validateFlags() error {
 	}
 	if *sizeMultiplier <= 0 {
 		return fmt.Errorf("sizeMultiplier must be positive")
+	}
+	// Phase A.2: readers>1 fans out to ShardedRingReader goroutines over
+	// contiguous blocks. The block partition needs readers | ringShards;
+	// the diagnostic instrumentation is single-consumer by design
+	// (DESIGN §6.2), so it cannot follow a fan-out.
+	if *readersFlag < 1 {
+		return fmt.Errorf("readers must be >= 1, got %d", *readersFlag)
+	}
+	if *readersFlag > 1 {
+		if *readersFlag > *ringShards {
+			return fmt.Errorf("readers (%d) cannot exceed ringShards (%d)", *readersFlag, *ringShards)
+		}
+		if *ringShards%*readersFlag != 0 {
+			return fmt.Errorf("readers (%d) must divide ringShards (%d) evenly",
+				*readersFlag, *ringShards)
+		}
+		if *diagFlag {
+			return fmt.Errorf("-diag cannot follow a reader fan-out: the diagnostic " +
+				"instrumentation is single-consumer by design (DESIGN §6.2); pass -diag=false")
+		}
 	}
 	return nil
 }
@@ -667,7 +836,10 @@ func setupProfiler(mode, path string) interface{ Stop() } {
 // diagnostic block when diag carries quiesced data. diag is nil when
 // diagnostics are disabled (-diag=false) or when shutdown timed out (a
 // live consumer owns those fields — see the shutdown-timeout path).
-func printFinalStats(tree *btree.BTree, diag *runDiag) {
+// printFinalStats reports the run summary. treeLen reports the B-tree
+// population: tree.Len for the single-consumer path, or the
+// consumed−trimmed derivation for a reader fan-out (see consumerMulti).
+func printFinalStats(treeLen func() int, diag *runDiag) {
 	produced := producedCount.Load()
 	dropped := droppedCount.Load()
 	consumed := consumedCount.Load()
@@ -684,7 +856,7 @@ func printFinalStats(tree *btree.BTree, diag *runDiag) {
 	log.Printf("Dropped:  %d (%.2f%%)", dropped, dropRate)
 	log.Printf("Consumed: %d", consumed)
 	log.Printf("Trimmed:  %d", trimmed)
-	log.Printf("BTree final size: %d", tree.Len())
+	log.Printf("BTree final size: %d", treeLen())
 
 	if diag == nil || diag.consumer == nil {
 		return

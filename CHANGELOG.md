@@ -10,25 +10,10 @@ module).
 The format follows [Keep a Changelog](https://keepachangelog.com); the
 project uses semantic versioning.
 
-## [Unreleased]
+## [v1.3.0] — 2026-12-28
 
 ### Added
 
-- `Reader[T]` in the v2 module (PLAN-PERFORMANCE-NEXT Phase A.5,
-  the typed mirror of v1's `ShardedRingReader`): `(*Ring[T]).NewReader(group,
-  groups)` returns a reader owning the contiguous shard block
-  [group·S/groups, (g+1)·S/groups), extending the single-consumer
-  model to N concurrent readers over disjoint blocks with zero boxing.
-  v2 consumer-side metrics (`Reads`, `DrainWakeups`, `DrainIdle`) are
-  now atomic, with the same per-wake cost shape as v1 (never per item).
-- `cmd/ring -readers=N` (PLAN-PERFORMANCE-NEXT Phase A.2): fan the
-  consumer out to N reader goroutines, each owning a contiguous shard
-  block via `ShardedRingReader` — one wake ticker signals all readers,
-  preserving the wake-cadence model (N × drain capacity per wake). Each
-  reader inserts into its own B-tree. Default 1 is the exact
-  single-consumer path of record, untouched. Requires `-diag=false` (the
-  diagnostic instrumentation is single-consumer by design) and
-  `-readers` must divide `-ringShards` evenly.
 - `ShardedRingReader` (PLAN-PERFORMANCE-NEXT Phase A.1):
   `(*ShardedRing).NewReader(group, groups)` returns a reader owning the
   contiguous shard block [group·S/groups, (group+1)·S/groups), extending
@@ -37,6 +22,17 @@ project uses semantic versioning.
   lock-free per-shard read path is unchanged. Per-reader start rotation
   mirrors `readStartShard` within each block. `ReadBatch`/
   `ReadBatchInto` per reader, same semantics as the ring-level walk.
+  Readers must be active exclusively of the ring-level consumer
+  methods; consumer-side metrics are atomic so multiple readers
+  account into one container.
+- `cmd/ring -readers=N` (PLAN-PERFORMANCE-NEXT Phase A.2): fan the
+  consumer out to N reader goroutines, each owning a contiguous shard
+  block via `ShardedRingReader` — one wake ticker signals all readers,
+  preserving the wake-cadence model (N × drain capacity per wake). Each
+  reader inserts into its own B-tree. Default 1 is the exact
+  single-consumer path of record, untouched. Requires `-diag=false` (the
+  diagnostic instrumentation is single-consumer by design) and
+  `-readers` must divide `-ringShards` evenly.
 
 ### Changed
 
@@ -63,17 +59,39 @@ project uses semantic versioning.
   STRATEGY-TEST-ANALYSIS.md).
 
 - Paired v1/v2 drain benches (PLAN-PERFORMANCE-NEXT Phase D):
-  `drain_cycle_bench_test.go` (root) and `v2/drain_cycle_bench_test.go`,
-  identical shape and pacing in both modules. Micro:
-  `BenchmarkProduceDrainCycle` — 1000 writes across 16 shards plus one
-  `ReadBatchInto(1000)` per op (v1, `Ring[any]`, `Ring[*packet]`). Macro:
+  `drain_cycle_bench_test.go` (root), identical in shape and pacing to
+  the v2 module's. Micro: `BenchmarkProduceDrainCycle` — 1000 writes
+  across 16 shards plus one `ReadBatchInto(1000)` per op. Macro:
   `BenchmarkConsumerCell16p5ms` — the consumer suite's 16×100 Mb/s,
   5 ms cadence cell in a 10 s bench (one iteration per run,
   `-benchtime=1x`), with the data-generator's absolute-target busy-wait
-  pacer and a `writeWithSleepBackoff` replica so both modules reproduce
+  pacer and a `writeWithSleepBackoff` replica so the bench reproduces
   harness dynamics. Measured outcome (recorded in
   STATUS-PERFORMANCE-NEXT.md): typed drain is ~5% cheaper per item but
   does not move the cadence ceiling — the decline rule closed Phase D.
+
+## [v2.2.0] — 2026-12-28
+
+### Added
+
+- `Reader[T]` (PLAN-PERFORMANCE-NEXT Phase A.5, the typed mirror of
+  v1's `ShardedRingReader`): `(*Ring[T]).NewReader(group, groups)`
+  returns a reader owning the contiguous shard block
+  [group·S/groups, (g+1)·S/groups), extending the single-consumer
+  model to N concurrent readers over disjoint blocks with zero boxing
+  (v is a T, not an `any`). Same validation, block geometry, and
+  per-reader rotation as v1.
+
+### Changed
+
+- v2 consumer-side metrics (`Reads`, `DrainWakeups`, `DrainIdle`) are
+  now atomic, with the same per-wake cost shape as v1 (never per item);
+  `Snapshot` is race-free while readers run.
+- v2 gains the paired drain bench
+  (`v2/drain_cycle_bench_test.go`, Phase D): `Ring[*packet]` drains ~5%
+  cheaper per item than v1/`Ring[any]` in the micro cycle, with the
+  macro cadence ceiling identical across all three — typed drain does
+  not move the ceiling.
 
 ## [v1.2.0] — 2026-12-26
 

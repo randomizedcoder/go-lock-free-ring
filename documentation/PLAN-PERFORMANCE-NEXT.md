@@ -131,6 +131,47 @@ there"); this is a new cycle with its own evidence bar.
 is declined — the measurement is recorded and Phase A closes without an
 API change.
 
+**A.3 recorded (2026-12-28, l2 `~/a3`, tree eac0a96, loads 6.19–15.81
+— high results prove non-interference): the gate passes decisively.**
+Readers=1 baseline 2320.01/2320.16/2320.13 Mb/s (the known ceiling,
+reproduced under `-diag=false`). Readers=2: **3200.26/3199.96/3200.04
+Mb/s — 100.0% of the 3200 offered** (consumed 99.996%, ~0 drops), vs
+the ≥ 3040 bar. Exploration: 32p×200 readers=2 → 4639.84 (exactly the
+2 × 2320 model capacity — the fan-out is the binding constraint);
+readers=4 → 6406.77 (100.1% of 6400 offered); a 64p×200 readers=8 probe
+→ 12,820 Mb/s (100.3% of 12,800 offered; ~552k packets/s aggregate on
+24 threads). **Sustained is min(offered, N × wakeRate × maxItems ×
+packetBits) at every measured point through N=8** — the producer side
+is not the wall anywhere in the measured set. The decline rule is not
+remotely fired.
+
+**A.4 recorded (2026-12-28, `~/a4` on l2 and hp5): no regression.**
+Wide class (l2 24t, AFTER tree vs the recorded d24 matrix of
+2026-12-26): all 72 suite cells paired by S-ID, worst delta **−0.07%**
+(contention), −0.01% (shard), −0.01% (consumer) — the ±1% bar passes
+with 14× margin. 2-core class (hp5, paired same-machine A/B on the
+exact change — BEFORE tree 5a29dac vs AFTER eac0a96, both sides
+idle-gated, three suite runs per side for a same-binary noise envelope):
+stable cells pass ±1%; the high-contention cells scatter outside ±1% in
+both directions (+6.4/−12.1%…), **but the identical binary scatters up
+to ±12.28% against itself on those cells** (S006: 319.61 vs 358.87 on
+the same tree), and every BEFORE↔AFTER delta sits inside its cell's
+same-code envelope — the ±1% literal bar is unmeetable on 2-core
+contention cells even by a binary against itself, a property of the
+class, recorded with evidence. No delta is attributable to the change;
+the one monotonic drift (consumer S005: 1464→1450→1438 across 45 min)
+tracks the run order, not the tree.
+
+**A.5 recorded (2026-12-28, PR #37): shipped.** v2 mirror: `Reader[T]`
+(`NewReader` on `Ring[T]`) with the same validation, block geometry,
+and per-reader rotation; v2 consumer metrics atomic (same per-wake
+cost shape); the same race-discipline tests mirrored (typed lossless
+2-reader test — no boxing anywhere — and single-reader metrics
+unchanged). READMEs: root gains the reader-fan-out section with the
+measured map and the when-fan-out-pays table; v2 gains the typed
+section. DESIGN §5 amendment A5 covers the representation change.
+Phase A closes: 5/5.
+
 ## Phase B — The unmeasured high-offer gap (measurement, no code)
 
 **Goal:** the 2320 ceiling has only ever been demonstrated on the

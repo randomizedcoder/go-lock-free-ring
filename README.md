@@ -318,6 +318,40 @@ func (r *ShardedRing) ReadBatch(maxItems int) []any
 - Returns a slice of items read (may be empty if ring is empty)
 - More efficient for batch processing scenarios
 
+#### Parallel Consumers (Reader Fan-Out)
+
+`NewReader(group, groups)` partitions the shards into contiguous blocks;
+reader g of groups owns block g — every shard keeps exactly one draining
+goroutine, so the lock-free per-shard read path is unchanged:
+
+```go
+r0, _ := ring.NewReader(0, 2)   // owns shards [0, S/2)
+r1, _ := ring.NewReader(1, 2)   // owns shards [S/2, S)
+items := r0.ReadBatch(1000)     // same semantics as ReadBatch
+buf = r1.ReadBatchInto(buf, 1000)
+```
+
+Each `ShardedRingReader` carries its own single-consumer contract (one
+goroutine per reader); the ring-level consumer methods must not run
+while readers are active. `groups` must divide the shard count evenly.
+Consumer-side metrics (`Reads`, `DrainWakeups`, `DrainIdle`) are atomic,
+so multiple readers account into one container.
+
+**When fan-out pays** (measured on a 24-thread class, 5 ms cadence, 1450-byte
+packets, AdaptiveBackoff; the single-reader ceiling is `wakeRate × maxItems
+× packetBits` = 2,320 Mb/s at 5 ms × 1000 × 1450 B):
+
+| Offered | Readers | Sustained | Binding constraint |
+|---|---|---|---|
+| 3200 | 1 | 2320 | consumer ceiling |
+| 3200 | 2 | 3200 (100% of offered) | offered |
+| 6400 | 2 | 4640 | 2 × ceiling |
+| 6400 | 4 | 6400 (100%) | offered |
+| 12800 | 8 | 12800 (100%) | offered |
+
+Sustained is `min(offered, N × 2320)` at every measured point; the
+producer side sustained 64 producers × 200 Mb/s (~552k packets/s) on 24	hreads without becoming the wall. `cmd/ring -readers=N` runs the same
+shape end to end (requires `-diag=false`; N must divide `-ringShards`).
 ```go
 func (r *ShardedRing) EnableMetrics()
 func (r *ShardedRing) Metrics() *Metrics

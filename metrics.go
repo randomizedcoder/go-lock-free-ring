@@ -28,12 +28,14 @@ type ShardMetricsSnapshot struct {
 // still running may overcount Writes by at most the number of in-flight
 // slot claims.
 //
-// The consumer-side fields (Reads, DrainWakeups, DrainIdle) are plain
-// values written by the single consumer goroutine (doc.go contract).
-// Snapshot must therefore be called after the consumer and all producers
-// have quiesced — the harness does this at shutdown. The producer-side
-// fields (FullRejected, per-shard counters) are atomic and are safe to
-// read at any time.
+// The consumer-side fields (Reads, DrainWakeups, DrainIdle) are atomic
+// and safe to increment from multiple reader goroutines (the
+// ShardedRingReader fan-out of PLAN-PERFORMANCE-NEXT Phase A); the
+// increments are once per wake and once per drained batch, never once
+// per item, so the atomic cost does not scale with the drain size.
+// Snapshot is therefore race-free while consumers are still running —
+// but the Writes derivation below remains exact only once producers
+// and consumers have quiesced, which is when the harness snapshots.
 type MetricsSnapshot struct {
 	// Writes is the derived count of successful writes (see above).
 	Writes uint64
@@ -80,12 +82,13 @@ type Metrics struct {
 	// Producer-side (atomic: multi-producer).
 	fullRejected atomic.Uint64
 
-	// Consumer-side (plain: single-consumer contract, doc.go). Only the
-	// consumer goroutine may write these; Snapshot reads them after the
-	// consumer has quiesced.
-	reads        uint64
-	drainWakeups uint64
-	drainIdle    uint64
+	// Consumer-side (atomic: multiple ShardedRingReaders may drain
+	// concurrently; the ring-level methods still serve the classic
+	// single-consumer shape). One increment per wake and one per drained
+	// batch, never per item.
+	reads        atomic.Uint64
+	drainWakeups atomic.Uint64
+	drainIdle    atomic.Uint64
 }
 
 // Snapshot returns a copy of all counters. Call it after producers and the
@@ -94,9 +97,9 @@ type Metrics struct {
 func (m *Metrics) Snapshot() MetricsSnapshot {
 	s := MetricsSnapshot{
 		FullRejected: m.fullRejected.Load(),
-		Reads:        m.reads,
-		DrainWakeups: m.drainWakeups,
-		DrainIdle:    m.drainIdle,
+		Reads:        m.reads.Load(),
+		DrainWakeups: m.drainWakeups.Load(),
+		DrainIdle:    m.drainIdle.Load(),
 		Shards:       make([]ShardMetricsSnapshot, len(m.shards)),
 	}
 	for i := range m.shards {

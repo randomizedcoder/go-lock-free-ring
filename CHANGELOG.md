@@ -14,6 +14,25 @@ project uses semantic versioning.
 
 ### Added
 
+- `ShardedRingReader` (PLAN-PERFORMANCE-NEXT Phase A.1):
+  `(*ShardedRing).NewReader(group, groups)` returns a reader owning the
+  contiguous shard block [group·S/groups, (group+1)·S/groups), extending
+  the single-consumer model to N concurrent readers over disjoint
+  blocks — every shard keeps exactly one draining goroutine, so the
+  lock-free per-shard read path is unchanged. Per-reader start rotation
+  mirrors `readStartShard` within each block. `ReadBatch`/
+  `ReadBatchInto` per reader, same semantics as the ring-level walk.
+
+### Changed
+
+- Consumer-side metrics (`Reads`, `DrainWakeups`, `DrainIdle`) are now
+  atomic so multiple readers may account into the same container
+  (Phase A.1). The increments remain one per wake and one per drained
+  batch — never per item — so the measured overhead shape (DESIGN §8) is
+  unchanged; `Metrics.Snapshot` is now race-free while consumers run
+  (the `Writes` derivation still requires quiesced producers for
+  exactness). The write path is untouched.
+
 - `cmd/ring -strategy=Auto` (PLAN-PERFORMANCE-NEXT Phase C.1):
   resolves the retry strategy from the machine shape at startup —
   `producers ≤ 0.75 × GOMAXPROCS → SpinThenYield` (undersubscribed:

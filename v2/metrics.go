@@ -80,23 +80,25 @@ type Metrics[T any] struct {
 	// Producer-side (atomic: multi-producer).
 	fullRejected atomic.Uint64
 
-	// Consumer-side (plain: single-consumer contract, doc.go). Only the
-	// consumer goroutine may write these; Snapshot reads them after the
-	// consumer has quiesced.
-	reads        uint64
-	drainWakeups uint64
-	drainIdle    uint64
+	// Consumer-side (atomic: multiple Reader goroutines may drain
+	// concurrently; the ring-level methods still serve the classic
+	// single-consumer shape). One increment per wake and one per drained
+	// batch, never per item.
+	reads        atomic.Uint64
+	drainWakeups atomic.Uint64
+	drainIdle    atomic.Uint64
 }
 
-// Snapshot returns a copy of all counters. Call it after producers and the
-// consumer have quiesced (see MetricsSnapshot for the Writes derivation and
-// the plain consumer-side fields).
+// Snapshot returns a copy of all counters. The consumer-side fields are
+// atomic, so Snapshot is race-free while readers are still running; the
+// Writes derivation remains exact only once producers and consumers have
+// quiesced (see MetricsSnapshot).
 func (m *Metrics[T]) Snapshot() MetricsSnapshot {
 	s := MetricsSnapshot{
 		FullRejected: m.fullRejected.Load(),
-		Reads:        m.reads,
-		DrainWakeups: m.drainWakeups,
-		DrainIdle:    m.drainIdle,
+		Reads:        m.reads.Load(),
+		DrainWakeups: m.drainWakeups.Load(),
+		DrainIdle:    m.drainIdle.Load(),
 		Shards:       make([]ShardMetricsSnapshot, len(m.shards)),
 	}
 	for i := range m.shards {

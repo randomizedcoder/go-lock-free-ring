@@ -63,7 +63,7 @@ type Ring[T any] struct {
 	shards         []*shard[T]
 	numShards      uint64
 	mask           uint64
-	readStartShard uint64                     // Rotating start position for fair shard reading (single consumer, no atomic needed)
+	readStartShard uint64                     // Rotating start position for fair shard reading (single consumer, no atomic needed — see doc.go and reader.go)
 	metrics        atomic.Pointer[Metrics[T]] // nil unless EnableMetrics (metrics.go)
 }
 
@@ -242,7 +242,7 @@ func (r *Ring[T]) TryRead() (T, bool) {
 		idx := (start + i) & r.mask
 		if val, ok := r.shards[idx].tryRead(); ok {
 			if m := r.metrics.Load(); m != nil {
-				m.reads++
+				m.reads.Add(1)
 			}
 			return val, true
 		}
@@ -321,10 +321,10 @@ func (r *Ring[T]) ReadBatchInto(buf []T, maxItems int) []T {
 	}
 
 	if m := r.metrics.Load(); m != nil {
-		m.drainWakeups++
-		m.reads += uint64(len(result))
+		m.drainWakeups.Add(1)
+		m.reads.Add(uint64(len(result)))
 		if len(result) == 0 {
-			m.drainIdle++
+			m.drainIdle.Add(1)
 		}
 	}
 	return result

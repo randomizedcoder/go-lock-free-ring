@@ -14,6 +14,13 @@ project uses semantic versioning.
 
 ### Added
 
+- `Reader[T]` in the v2 module (PLAN-PERFORMANCE-NEXT Phase A.5,
+  the typed mirror of v1's `ShardedRingReader`): `(*Ring[T]).NewReader(group,
+  groups)` returns a reader owning the contiguous shard block
+  [group·S/groups, (g+1)·S/groups), extending the single-consumer
+  model to N concurrent readers over disjoint blocks with zero boxing.
+  v2 consumer-side metrics (`Reads`, `DrainWakeups`, `DrainIdle`) are
+  now atomic, with the same per-wake cost shape as v1 (never per item).
 - `cmd/ring -readers=N` (PLAN-PERFORMANCE-NEXT Phase A.2): fan the
   consumer out to N reader goroutines, each owning a contiguous shard
   block via `ShardedRingReader` — one wake ticker signals all readers,

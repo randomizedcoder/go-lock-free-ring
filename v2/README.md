@@ -60,6 +60,27 @@ strategies, the splitmix64 stream, and every correctness fix from the v1
 history (IMPROVEMENTS.md P1.1–P1.7) — the code is the v1 tree with the value
 type parameterized; nothing else changed.
 
+## Reader fan-out (multiple consumers)
+
+`NewReader` partitions the shards into contiguous blocks; reader g of
+`groups` owns block g, so every shard still has exactly one draining
+goroutine and the lock-free per-shard read path is unchanged:
+
+```go
+r0, _ := r.NewReader(0, 2)   // owns shards [0, S/2)
+r1, _ := r.NewReader(1, 2)   // owns shards [S/2, S)
+items := r1.ReadBatch(1000)   // typed: []T
+```
+
+Each `Reader[T]` carries its own single-consumer contract (one
+goroutine per reader); ring-level consumer methods must not run while
+readers are active. Consumer-side metrics are atomic, so multiple
+readers account into one container. Measured on the 24-thread class
+(5 ms cadence, 1450-byte packets): sustained rate is
+`min(offered, N × wakeRate × maxItems × packetBits)` through N=8 —
+2,320 Mb/s per reader (see the v1 README's reader-fan-out section for
+the map).
+
 ## Metrics (opt-in)
 
 The v1 metrics API carries over, with a typed container:
